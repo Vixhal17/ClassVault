@@ -33,6 +33,7 @@ async def shutdown(ctx):
 
 async def process_pdf(ctx, file_id: str):
     logger.info(f"Processing PDF for file_id: {file_id}")
+    ctx = ctx or {}
     file_uuid = uuid.UUID(file_id)
 
     # 1. Fetch file record from DB
@@ -118,6 +119,7 @@ async def process_pdf(ctx, file_id: str):
     # 4. Upsert vectors into Qdrant
     vstore = get_vector_store()
     try:
+        await vstore.delete_file_chunks(file_id)
         await vstore.upsert_chunks(
             course_id=course_id,
             unit_id=unit_id,
@@ -163,9 +165,16 @@ async def process_pdf(ctx, file_id: str):
 
     # 6. Bump course_version counter in Redis to invalidate RAG cache
     redis = ctx.get("redis")
+    if redis is None:
+        try:
+            from app.core.rate_limit import get_redis_client
+            redis = await get_redis_client()
+        except Exception:
+            redis = None
     if redis:
         try:
             await redis.incr(f"course_version:{course_id}")
+            logger.info(f"Bumped course_version for {course_id} in Redis.")
         except Exception as e:
             logger.warning(f"Could not bump course_version for {course_id}: {e}")
 
@@ -220,12 +229,23 @@ async def purge_old_deleted_files(ctx):
         expired_files = result.scalars().all()
 
         storage = get_storage()
+        vstore = get_vector_store()
+        redis = ctx.get("redis")
         for f in expired_files:
             try:
+                course_id = str(f.course_id)
+                file_id = str(f.id)
+                file_name = f.original_name
                 await storage.delete_pdf(f.storage_key)
+                await vstore.delete_file_chunks(file_id)
                 await session.delete(f)
                 await session.commit()
-                logger.info(f"Purged expired file {f.id} ({f.original_name}) from storage and database.")
+                if redis:
+                    try:
+                        await redis.incr(f"course_version:{course_id}")
+                    except Exception as re:
+                        logger.warning(f"Could not bump course_version for {course_id} on purge: {re}")
+                logger.info(f"Purged expired file {file_id} ({file_name}) from storage and database.")
             except Exception as e:
                 logger.error(f"Failed to purge expired file {f.id}: {e}")
 

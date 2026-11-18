@@ -37,15 +37,14 @@ async def ask_course_chat(
     # 1. Permission check
     course, enrollment = await require_course_access(course_id, current_user, db)
 
-    # 2. Rate limit (applies to students)
-    if current_user.role == UserRole.STUDENT:
-        await check_sliding_window_rate_limit(
-            redis=redis,
-            key_prefix="chat",
-            identifier=str(current_user.id),
-            limit=settings.CHAT_LIMIT_PER_HOUR,
-            window_seconds=3600,
-        )
+    # 2. Rate limit (enforced per user, 20 queries/hr)
+    await check_sliding_window_rate_limit(
+        redis=redis,
+        key_prefix="chat",
+        identifier=str(current_user.id),
+        limit=settings.CHAT_LIMIT_PER_HOUR,
+        window_seconds=3600,
+    )
 
     # 3. Execute RAG
     msg = await execute_rag_query(
@@ -74,15 +73,14 @@ async def ask_course_chat_stream(
     # 1. Permission check
     course, enrollment = await require_course_access(course_id, current_user, db)
 
-    # 2. Rate limit
-    if current_user.role == UserRole.STUDENT:
-        await check_sliding_window_rate_limit(
-            redis=redis,
-            key_prefix="chat",
-            identifier=str(current_user.id),
-            limit=settings.CHAT_LIMIT_PER_HOUR,
-            window_seconds=3600,
-        )
+    # 2. Rate limit (enforced per user, 20 queries/hr)
+    await check_sliding_window_rate_limit(
+        redis=redis,
+        key_prefix="chat",
+        identifier=str(current_user.id),
+        limit=settings.CHAT_LIMIT_PER_HOUR,
+        window_seconds=3600,
+    )
 
     # 3. Return StreamingResponse
     return StreamingResponse(

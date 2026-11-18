@@ -1,5 +1,6 @@
 import io
 import uuid
+from unittest.mock import patch, AsyncMock
 import pytest
 from httpx import AsyncClient, ASGITransport
 import pymupdf
@@ -137,13 +138,14 @@ async def test_student_visibility_rules(clean_redis):
         enrollment_id = join_res.json()["id"]
         await client.patch(f"/enrollments/{enrollment_id}", headers=t_headers, json={"status": "approved"})
 
-        # Teacher uploads file
+        # Teacher uploads file (mocking arq pool to test queued visibility deterministically without background worker race)
         pdf_bytes = create_dummy_pdf("Sorting algorithms: Quicksort and Mergesort analysis.")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("sorting.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("sorting.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
 
         # 1. While status is 'queued', student receives 404 on direct status endpoint
@@ -155,10 +157,10 @@ async def test_student_visibility_rules(clean_redis):
         assert s_unit_files.status_code == 200
         assert len(s_unit_files.json()) == 0
 
-        # Teacher DOES see the queued file
+        # Teacher DOES see the non-ready file
         t_unit_files = await client.get(f"/units/{unit_id}/files", headers=t_headers)
         assert len(t_unit_files.json()) == 1
-        assert t_unit_files.json()[0]["status"] == "queued"
+        assert t_unit_files.json()[0]["status"] in ("queued", "processing")
 
         # 3. Simulate worker finishing ingestion (status = ready)
         async with AsyncSessionLocal() as session:
@@ -202,11 +204,12 @@ async def test_file_download_presigned_url(clean_redis):
         unit_id = u_res.json()["id"]
 
         pdf_bytes = create_dummy_pdf("B-Trees and Hash Indexes")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("indexing.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("indexing.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
 
         # Mark ready
@@ -251,11 +254,12 @@ async def test_soft_delete_and_restore(clean_redis):
         unit_id = u_res.json()["id"]
 
         pdf_bytes = create_dummy_pdf("Lexical analysis and DFAs")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("lexing.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("lexing.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
 
         # Soft delete file
@@ -273,7 +277,8 @@ async def test_soft_delete_and_restore(clean_redis):
         assert recycle_files.json()[0]["deleted_at"] is not None
 
         # Restore file
-        restore_res = await client.post(f"/files/{file_id}/restore", headers=t_headers)
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            restore_res = await client.post(f"/files/{file_id}/restore", headers=t_headers)
         assert restore_res.status_code == 200
         assert restore_res.json()["status"] == "queued"
         assert restore_res.json()["deleted_at"] is None
@@ -298,11 +303,12 @@ async def test_arq_process_pdf_execution(clean_redis):
         unit_id = u_res.json()["id"]
 
         pdf_bytes = create_dummy_pdf("Pipelining hazard detection: Structural, Data, and Control hazards.")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("pipelining.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("pipelining.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
 
     # Execute worker task

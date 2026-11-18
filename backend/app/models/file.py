@@ -51,6 +51,10 @@ class File(Base):
         DateTime(timezone=True), nullable=True, index=True
     )
 
+    @property
+    def error_message(self) -> str | None:
+        return self.error_msg
+
     # Relationships
     unit = relationship("Unit", back_populates="files", lazy="selectin")
     course = relationship("Course", lazy="selectin")

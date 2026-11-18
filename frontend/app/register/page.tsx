@@ -28,6 +28,11 @@ export default function RegisterPage() {
       setError("Email address is required.");
       return;
     }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!emailRegex.test(email.trim())) {
+      setError("Please enter a valid university email address (e.g. name@university.edu).");
+      return;
+    }
     if (password.length < 8) {
       setError("Password must be at least 8 characters.");
       return;
@@ -95,6 +100,7 @@ export default function RegisterPage() {
             disabled={loading}
             autoComplete="email"
             placeholder={role === "teacher" ? "prof.miller@university.edu" : "student@university.edu"}
+            hint="e.g. prof@university.edu (must include domain)"
             required
           />
 

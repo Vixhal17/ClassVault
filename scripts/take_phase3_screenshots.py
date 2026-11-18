@@ -27,9 +27,11 @@ async def setup_and_capture():
     client = httpx.AsyncClient(base_url=API_URL, timeout=15.0)
 
     # 1. Login as admin
+    admin_email = os.environ.get("ADMIN_EMAIL", "")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "")
     admin_login = await client.post(
         "/auth/login",
-        json={"email": "admin@classvault.edu", "password": "AdminPassword123!"},
+        json={"email": admin_email, "password": admin_password},
     )
     admin_token = admin_login.json()["access_token"]
 

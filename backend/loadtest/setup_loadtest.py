@@ -3,17 +3,27 @@ import os
 import uuid
 import httpx
 
+from app.core.config import get_settings
+
 API_URL = "http://localhost:8000"
+settings = get_settings()
 
 
 def setup():
     print("Preparing load test credentials...")
     client = httpx.Client(base_url=API_URL, timeout=15.0)
 
+    admin_email = settings.ADMIN_EMAIL
+    admin_password = settings.ADMIN_PASSWORD
+    if not admin_email or not admin_password:
+        raise RuntimeError(
+            "ADMIN_EMAIL and ADMIN_PASSWORD must be configured in .env before running load test setup."
+        )
+
     # 1. Login as admin
     admin_login = client.post(
         "/auth/login",
-        json={"email": "admin@classvault.edu", "password": "AdminPassword123!"},
+        json={"email": admin_email, "password": admin_password},
     )
     if admin_login.status_code != 200:
         raise RuntimeError(f"Admin login failed: {admin_login.text}")

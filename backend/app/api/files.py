@@ -237,6 +237,7 @@ async def retry_file_processing(
     file_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
 ):
     """
     Teacher action to retry failed file ingestion.
@@ -246,6 +247,12 @@ async def retry_file_processing(
     file_rec.status = FileStatus.QUEUED
     file_rec.error_msg = None
     await db.commit()
+
+    # Bump course_version in Redis to invalidate stale cache during reprocessing
+    try:
+        await redis.incr(f"course_version:{course.id}")
+    except Exception:
+        pass
 
     try:
         arq_pool = await get_arq_pool()

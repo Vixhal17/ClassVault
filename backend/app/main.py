@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -36,6 +37,30 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    errors = exc.errors()
+    messages = []
+    for err in errors:
+        loc = err.get("loc", [])
+        field = loc[-1] if loc else ""
+        msg = err.get("msg", "Validation error")
+        msg = msg.replace("Value error, ", "").strip()
+        if field == "email" and "valid email address" in msg.lower():
+            messages.append("Please enter a valid university email address (e.g. user@university.edu).")
+        elif field and field != "__root__" and field != "body":
+            field_name = str(field).replace("_", " ").title()
+            messages.append(f"{field_name}: {msg}")
+        else:
+            messages.append(msg)
+
+    formatted_msg = " ".join(messages) if messages else "Invalid input data."
+    return JSONResponse(
+        status_code=422,
+        content={"detail": formatted_msg, "errors": errors},
+    )
+
+
 # 1. Global Rate Limit Middleware
 class GlobalRateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -52,26 +77,36 @@ class GlobalRateLimitMiddleware(BaseHTTPMiddleware):
         ip = get_client_ip(request)
         try:
             redis = await get_redis_client()
+            current_settings = get_settings()
+            limit = int(current_settings.GLOBAL_RATE_LIMIT_PER_MINUTE)
             metrics = await check_sliding_window_rate_limit(
                 redis=redis,
                 key_prefix="global_ip",
                 identifier=ip,
-                limit=settings.GLOBAL_RATE_LIMIT_PER_MINUTE,
+                limit=limit,
                 window_seconds=60,
             )
             response = await call_next(request)
-            response.headers["X-RateLimit-Limit"] = str(metrics["limit"])
-            response.headers["X-RateLimit-Remaining"] = str(metrics["remaining"])
-            response.headers["X-RateLimit-Reset"] = str(metrics["reset"])
+
+            # Preserve route-specific rate limit headers if already set by downstream handler
+            if "X-RateLimit-Limit" not in response.headers:
+                response.headers["X-RateLimit-Limit"] = str(metrics["limit"])
+                response.headers["X-RateLimit-Remaining"] = str(metrics["remaining"])
+                response.headers["X-RateLimit-Reset"] = str(metrics["reset"])
             return response
         except HTTPException as exc:
+            # Propagate rate limit headers (Retry-After, X-RateLimit-*) on HTTP 429
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"detail": exc.detail},
-                headers=exc.headers,
+                headers=exc.headers or {},
             )
         except Exception as e:
-            logger.warning(f"Global rate limit check error: {e}")
+            # Fail-Open Policy when Redis is unavailable:
+            # If Redis is down, unreachable, or times out, we log a warning and allow
+            # the request through (fail-open) rather than crashing with HTTP 500 or
+            # blocking legitimate university traffic during an infrastructure blip.
+            logger.warning(f"Global rate limit check error (failing open): {e}")
             return await call_next(request)
 
 

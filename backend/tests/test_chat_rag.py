@@ -1,5 +1,6 @@
 import json
 import uuid
+from unittest.mock import patch, AsyncMock
 import pytest
 from httpx import AsyncClient, ASGITransport
 import pymupdf
@@ -14,6 +15,7 @@ from app.models.user import User, UserRole
 from app.models.file import File, FileStatus
 from app.worker.worker import process_pdf
 from app.services.vector_store import get_vector_store
+from app.services.llm import get_llm_service
 
 settings = get_settings()
 
@@ -81,11 +83,12 @@ async def test_rag_chat_and_citations(clean_redis):
             "Page Tables and TLB",
             "A Translation Lookaside Buffer (TLB) is a hardware cache that stores recent virtual-to-physical address translations."
         )
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("virtual-memory.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("virtual-memory.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
 
         # Ingest document
@@ -146,19 +149,26 @@ async def test_rag_streaming_sse(clean_redis):
         await client.patch(f"/enrollments/{join_res.json()['id']}", headers=t_headers, json={"status": "approved"})
 
         pdf_bytes = create_course_pdf("LR Parsing", "LR parsers are bottom-up shift-reduce parsers for context-free grammars.")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("parsers.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("parsers.pdf", pdf_bytes, "application/pdf")},
+            )
         await process_pdf({"job_try": 1, "redis": None}, upload_res.json()["file_id"])
 
-        # Call streaming endpoint
-        stream_res = await client.post(
-            f"/courses/{course_id}/chat/stream",
-            headers=s_headers,
-            json={"question": "What is an LR parser?"},
-        )
+        # Call streaming endpoint with mocked stream provider
+        llm = get_llm_service()
+        async def mock_stream_tokens(messages, max_tokens):
+            for t in ["LR ", "parsers ", "are ", "bottom-up ", "parsers."]:
+                yield t
+
+        with patch.object(llm, "_stream_groq", side_effect=mock_stream_tokens):
+            stream_res = await client.post(
+                f"/courses/{course_id}/chat/stream",
+                headers=s_headers,
+                json={"question": "What is an LR parser?"},
+            )
         assert stream_res.status_code == 200
         assert "text/event-stream" in stream_res.headers["content-type"]
 
@@ -192,11 +202,12 @@ async def test_redis_cache_invalidation(clean_redis):
         await client.patch(f"/enrollments/{join_res.json()['id']}", headers=t_headers, json={"status": "approved"})
 
         pdf_bytes = create_course_pdf("TCP Handshake", "TCP uses a three-way handshake: SYN, SYN-ACK, ACK.")
-        upload_res = await client.post(
-            f"/units/{unit_id}/files",
-            headers=t_headers,
-            files={"file": ("tcp.pdf", pdf_bytes, "application/pdf")},
-        )
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            upload_res = await client.post(
+                f"/units/{unit_id}/files",
+                headers=t_headers,
+                files={"file": ("tcp.pdf", pdf_bytes, "application/pdf")},
+            )
         file_id = upload_res.json()["file_id"]
         await process_pdf({"job_try": 1, "redis": None}, file_id)
 
@@ -217,6 +228,20 @@ async def test_redis_cache_invalidation(clean_redis):
         r3 = await client.post(f"/courses/{course_id}/chat", headers=s_headers, json={"question": "What is the TCP handshake?"})
         assert r3.status_code == 200
         assert "couldn't find" in r3.json()["answer"].lower()
+        assert len(r3.json()["sources"]) == 0
+
+        # Restoring the file and re-processing re-includes it
+        with patch("app.api.files.get_arq_pool", new_callable=AsyncMock):
+            restore_res = await client.post(f"/files/{file_id}/restore", headers=t_headers)
+        assert restore_res.status_code == 200
+        await process_pdf({"job_try": 1, "redis": None}, file_id)
+
+        # Fourth request after restore receives answer from document again
+        r4 = await client.post(f"/courses/{course_id}/chat", headers=s_headers, json={"question": "What is the TCP handshake?"})
+        assert r4.status_code == 200
+        assert "handshake" in r4.json()["answer"].lower() or "syn" in r4.json()["answer"].lower()
+        assert len(r4.json()["sources"]) >= 1
+        assert r4.json()["sources"][0]["file_name"] == "tcp.pdf"
 
 
 @pytest.mark.asyncio

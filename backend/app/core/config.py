@@ -32,9 +32,9 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = False
     ALLOWED_EMAIL_DOMAIN: Optional[str] = None
 
-    # Initial Admin Seeding
-    ADMIN_EMAIL: str = "admin@classvault.edu"
-    ADMIN_PASSWORD: str = "AdminPassword123!"
+    # Initial Admin Seeding (read from .env only, no default fallback)
+    ADMIN_EMAIL: Optional[str] = None
+    ADMIN_PASSWORD: Optional[str] = None
 
     # CORS & Web
     FRONTEND_ORIGIN: str = "http://localhost:3000"
@@ -44,7 +44,9 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     MISTRAL_API_KEY: str = ""
     MISTRAL_MODEL: str = "mistral-small-latest"
-    EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    CHUNK_SIZE: int = 400
+    CHUNK_OVERLAP: int = 50
     RAG_HYBRID_ENABLED: bool = True
     CHAT_LIMIT_PER_HOUR: int = 20
     FILE_UPLOAD_LIMIT_PER_HOUR: int = 30

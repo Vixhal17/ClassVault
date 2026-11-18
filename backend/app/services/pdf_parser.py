@@ -1,8 +1,11 @@
 import re
-from typing import List, Tuple
+from typing import List, Tuple, Optional
 import pymupdf
 
+from app.core.config import get_settings
 from app.services.vector_store import DocumentChunk
+
+settings = get_settings()
 
 
 class PermanentPdfError(Exception):
@@ -27,59 +30,96 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
-def chunk_page_text(text: str, chunk_size: int = 2000, overlap: int = 320) -> List[str]:
+def chunk_page_text(
+    text: str,
+    chunk_size: Optional[int] = None,
+    overlap: Optional[int] = None,
+) -> List[str]:
     """
-    Split page text into chunks of ~500 tokens (~2000 characters)
-    with ~80 tokens (~320 characters) overlap, breaking at paragraph or sentence boundaries.
+    Split page text into chunks of at most `chunk_size` tokens with `overlap` tokens overlap,
+    counting tokens using the configured embedding model's own tokenizer.
     """
+    if chunk_size is None:
+        chunk_size = settings.CHUNK_SIZE
+    if overlap is None:
+        overlap = settings.CHUNK_OVERLAP
+
     text = clean_text(text)
     if not text:
         return []
 
-    if len(text) <= chunk_size:
+    from app.services.vector_store import EmbeddingService
+    embedder = EmbeddingService.get_instance()
+
+    if embedder.count_tokens(text) <= chunk_size:
         return [text]
 
-    chunks = []
-    start = 0
-    text_len = len(text)
+    # Split into clean paragraphs and sentences
+    raw_segments = re.split(r'(\n\n+|(?<=[.!?])\s+)', text)
+    segments: List[str] = []
+    i = 0
+    while i < len(raw_segments):
+        seg = raw_segments[i]
+        if i + 1 < len(raw_segments):
+            seg += raw_segments[i + 1]
+            i += 2
+        else:
+            i += 1
+        if seg.strip():
+            # If a single segment exceeds chunk_size, split by words
+            if embedder.count_tokens(seg) > chunk_size:
+                words = seg.split(" ")
+                curr_word_seg: List[str] = []
+                for w in words:
+                    test_seg = " ".join(curr_word_seg + [w])
+                    if embedder.count_tokens(test_seg) > chunk_size and curr_word_seg:
+                        segments.append(" ".join(curr_word_seg))
+                        curr_word_seg = [w]
+                    else:
+                        curr_word_seg.append(w)
+                if curr_word_seg:
+                    segments.append(" ".join(curr_word_seg))
+            else:
+                segments.append(seg)
 
-    while start < text_len:
-        end = start + chunk_size
-        if end >= text_len:
-            chunk = text[start:].strip()
-            if chunk:
-                chunks.append(chunk)
+    chunks: List[str] = []
+    seg_idx = 0
+    n = len(segments)
+
+    while seg_idx < n:
+        curr_chunk_segs: List[str] = []
+        curr_tokens = 0
+        end_idx = seg_idx
+
+        while end_idx < n:
+            seg = segments[end_idx]
+            seg_tok = embedder.count_tokens(seg)
+            if curr_tokens + seg_tok > chunk_size and curr_chunk_segs:
+                break
+            curr_chunk_segs.append(seg)
+            curr_tokens = embedder.count_tokens(" ".join(curr_chunk_segs))
+            end_idx += 1
+
+        chunk_str = " ".join(s.strip() for s in curr_chunk_segs if s.strip()).strip()
+        if chunk_str:
+            chunks.append(chunk_str)
+
+        if end_idx >= n:
             break
 
-        # Attempt to split at a clean boundary (paragraph or sentence)
-        boundary = -1
-        # Check for paragraph break in the last 400 chars of the window
-        sub = text[start:end]
-        para_idx = sub.rfind("\n\n")
-        if para_idx > chunk_size // 2:
-            boundary = start + para_idx + 2
-        else:
-            # Check for sentence end (.!?)
-            sentence_match = list(re.finditer(r"[.!?]\s", sub))
-            if sentence_match:
-                last_sentence = sentence_match[-1]
-                if last_sentence.end() > chunk_size // 2:
-                    boundary = start + last_sentence.end()
+        # Calculate overlap step-back
+        overlap_tokens = 0
+        step_back_idx = end_idx
+        while step_back_idx > seg_idx:
+            prev_seg = segments[step_back_idx - 1]
+            tok = embedder.count_tokens(prev_seg)
+            if overlap_tokens + tok > overlap:
+                break
+            overlap_tokens += tok
+            step_back_idx -= 1
 
-        # If no sentence boundary found, split on space
-        if boundary == -1:
-            space_idx = sub.rfind(" ")
-            if space_idx > chunk_size // 2:
-                boundary = start + space_idx + 1
-            else:
-                boundary = end
-
-        chunk = text[start:boundary].strip()
-        if chunk:
-            chunks.append(chunk)
-
-        # Advance start with overlap
-        start = max(boundary - overlap, start + 1)
+        # Advance at least one segment to avoid infinite loop
+        seg_idx = max(step_back_idx, seg_idx + 1)
 
     return chunks
 
@@ -91,6 +131,8 @@ def extract_and_chunk_pdf(
     file_id: str,
     file_name: str,
     max_pages: int = 150,
+    chunk_size: Optional[int] = None,
+    overlap: Optional[int] = None,
 ) -> Tuple[int, List[DocumentChunk]]:
     """
     Extracts text from PDF, validates encryption and page limits,
@@ -128,7 +170,7 @@ def extract_and_chunk_pdf(
             cleaned = clean_text(page_text)
             total_text_length += len(cleaned)
 
-            page_chunks = chunk_page_text(cleaned)
+            page_chunks = chunk_page_text(cleaned, chunk_size=chunk_size, overlap=overlap)
             for chunk_str in page_chunks:
                 chunks.append(
                     DocumentChunk(
@@ -143,12 +185,19 @@ def extract_and_chunk_pdf(
                 )
                 chunk_counter += 1
 
-        if total_text_length < 20:
+        if total_text_length < 20 or len(chunks) == 0:
             raise PermanentPdfError(
-                "PDF contains no extractable text (e.g. scanned image). Please upload an OCR-processed or text PDF."
+                "PDF contains no extractable text (image-only or scanned document). OCR is not supported."
             )
 
         return page_count, chunks
 
+    except PermanentPdfError:
+        raise
+    except Exception as e:
+        raise PermanentPdfError(f"Corrupt or unreadable PDF: {str(e)}")
     finally:
-        doc.close()
+        try:
+            doc.close()
+        except Exception:
+            pass

@@ -28,9 +28,11 @@ async def setup_and_capture():
     client = httpx.AsyncClient(base_url=API_URL, timeout=15.0)
 
     # 1. Login as admin
+    admin_email = os.environ.get("ADMIN_EMAIL", "")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "")
     admin_login = await client.post(
         "/auth/login",
-        json={"email": "admin@classvault.edu", "password": "AdminPassword123!"},
+        json={"email": admin_email, "password": admin_password},
     )
     admin_token = admin_login.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
@@ -94,8 +96,8 @@ async def setup_and_capture():
 
         # Login as admin in UI
         await page.goto(f"{WEB_URL}/login")
-        await page.fill('input[type="email"]', "admin@classvault.edu")
-        await page.fill('input[type="password"]', "AdminPassword123!")
+        await page.fill('input[type="email"]', admin_email)
+        await page.fill('input[type="password"]', admin_password)
         await page.click('button[type="submit"]')
         await page.wait_for_url("**/courses")
 
@@ -124,8 +126,8 @@ async def setup_and_capture():
 
         # Login as admin in UI
         await mobile_page.goto(f"{WEB_URL}/login")
-        await mobile_page.fill('input[type="email"]', "admin@classvault.edu")
-        await mobile_page.fill('input[type="password"]', "AdminPassword123!")
+        await mobile_page.fill('input[type="email"]', admin_email)
+        await mobile_page.fill('input[type="password"]', admin_password)
         await mobile_page.click('button[type="submit"]')
         await mobile_page.wait_for_url("**/courses")
 

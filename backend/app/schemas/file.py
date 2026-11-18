@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 
 class FileResponse(BaseModel):
@@ -17,6 +17,10 @@ class FileResponse(BaseModel):
     page_count: Optional[int] = None
     created_at: datetime
     deleted_at: Optional[datetime] = None
+
+    @computed_field
+    def error_message(self) -> Optional[str]:
+        return self.error_msg
 
 
 class FileUploadResponse(BaseModel):
