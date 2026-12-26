@@ -8,6 +8,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.core.rate_limit import get_client_ip, get_redis_client, check_sliding_window_rate_limit, close_redis_pool
+from app.services.llm import get_llm_service
 from app.api.health import router as health_router
 from app.api.auth import router as auth_router
 from app.api.courses import router as courses_router
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
     logger.info(f"Frontend Origin allowed: {settings.FRONTEND_ORIGIN}")
     yield
     logger.info("ClassVault API shutting down...")
+    await get_llm_service().close()
     await close_redis_pool()
 
 
@@ -67,6 +69,8 @@ class GlobalRateLimitMiddleware(BaseHTTPMiddleware):
         # Skip CORS preflights, documentation, and health check endpoints
         if request.method == "OPTIONS" or request.url.path in (
             "/health",
+            "/health/live",
+            "/health/ready",
             "/api/health",
             "/docs",
             "/openapi.json",
