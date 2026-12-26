@@ -1,6 +1,9 @@
 from functools import lru_cache
 from typing import Optional
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_JWT_SECRET = "classvault_super_secret_jwt_key_change_in_production_min_32_chars"
 
 
 class Settings(BaseSettings):
@@ -9,6 +12,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    # Runtime environment (development, staging, production)
+    ENVIRONMENT: str = "development"
 
     # Core Database
     DATABASE_URL: str = "postgresql+asyncpg://classvault:classvault@localhost:5433/classvault"
@@ -26,7 +32,7 @@ class Settings(BaseSettings):
     R2_BUCKET: str = "classvault"
 
     # Auth & Security
-    JWT_SECRET: str = "classvault_super_secret_jwt_key_change_in_production_min_32_chars"
+    JWT_SECRET: str = DEFAULT_JWT_SECRET
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     COOKIE_SECURE: bool = False
@@ -51,6 +57,17 @@ class Settings(BaseSettings):
     CHAT_LIMIT_PER_HOUR: int = 20
     FILE_UPLOAD_LIMIT_PER_HOUR: int = 30
     GLOBAL_RATE_LIMIT_PER_MINUTE: int = 120
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        env = (self.ENVIRONMENT or "").strip().lower()
+        if env in ("production", "prod"):
+            secret = (self.JWT_SECRET or "").strip()
+            if not secret or secret == DEFAULT_JWT_SECRET:
+                raise ValueError(
+                    "JWT_SECRET must be changed from the default value in production."
+                )
+        return self
 
 
 @lru_cache()
