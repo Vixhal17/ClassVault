@@ -68,10 +68,13 @@ async def register(
 
     # Determine role: allow student or teacher, reject admin
     assigned_role = UserRole.STUDENT
+    is_active = True
     if req.role:
         role_str = req.role.strip().lower()
         if role_str in ("teacher", "professor"):
             assigned_role = UserRole.TEACHER
+            # Teachers require explicit admin approval before they can sign in
+            is_active = False
         elif role_str == "student":
             assigned_role = UserRole.STUDENT
         elif role_str == "admin":
@@ -85,7 +88,7 @@ async def register(
         email=email,
         password_hash=hash_password(req.password),
         role=assigned_role,
-        is_active=True,
+        is_active=is_active,
     )
     db.add(user)
     await db.commit()
@@ -94,11 +97,11 @@ async def register(
     await log_audit(
         db=db,
         user_id=user.id,
-        action="register",
+        action="register_pending_approval" if not is_active else "register",
         target_type="user",
         target_id=str(user.id),
         ip=ip,
-        metadata={"role": user.role.value},
+        metadata={"role": user.role.value, "pending_approval": not is_active},
     )
 
     return user
@@ -151,9 +154,14 @@ async def login(
         )
 
     if not user.is_active:
+        detail = (
+            "Your teacher account is pending administrator approval."
+            if user.role == UserRole.TEACHER and user.last_login_at is None
+            else "Your account has been deactivated."
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Your account has been deactivated.",
+            detail=detail,
         )
 
     # Update last login timestamp

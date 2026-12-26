@@ -64,6 +64,62 @@ async def create_teacher(
     return teacher
 
 
+@router.get("/teachers/pending", response_model=list[TeacherResponse])
+async def list_pending_teachers(
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """List teacher accounts awaiting administrator approval."""
+    stmt = (
+        select(User)
+        .where(
+            and_(
+                User.role == UserRole.TEACHER,
+                User.is_active.is_(False),
+                User.last_login_at.is_(None),
+            )
+        )
+        .order_by(User.created_at.asc())
+    )
+    result = await db.execute(stmt)
+    return result.scalars().all()
+
+
+@router.post("/teachers/{teacher_id}/approve", response_model=TeacherResponse)
+async def approve_teacher(
+    teacher_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve a pending teacher account so they can sign in."""
+    stmt = select(User).where(and_(User.id == teacher_id, User.role == UserRole.TEACHER))
+    result = await db.execute(stmt)
+    teacher = result.scalar_one_or_none()
+
+    if not teacher:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teacher account not found.",
+        )
+
+    teacher.is_active = True
+    await db.commit()
+    await db.refresh(teacher)
+
+    await log_audit(
+        db=db,
+        user_id=current_user.id,
+        action="approve_teacher",
+        target_type="user",
+        target_id=str(teacher.id),
+        ip=get_client_ip(request),
+        metadata={"approved_email": teacher.email},
+    )
+
+    return teacher
+
+
 @router.get("/audit-logs", response_model=AuditLogPaginationResponse)
 async def get_audit_logs(
     page: int = Query(1, ge=1),
