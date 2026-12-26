@@ -19,6 +19,17 @@ class LLMService:
         self.mistral_api_key = settings.MISTRAL_API_KEY
         self.mistral_model = settings.MISTRAL_MODEL
         self.timeout = 15.0
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self.timeout)
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
 
     @property
     def has_valid_groq(self) -> bool:
@@ -107,11 +118,11 @@ class LLMService:
             "max_tokens": max_tokens,
             "stream": stream,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(GROQ_API_URL, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
+        client = self._get_client()
+        resp = await client.post(GROQ_API_URL, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        return data["choices"][0]["message"]["content"]
 
     async def _stream_groq(self, messages: List[Dict[str, str]], max_tokens: int) -> AsyncGenerator[str, None]:
         headers = {
@@ -125,22 +136,22 @@ class LLMService:
             "max_tokens": max_tokens,
             "stream": True,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream("POST", GROQ_API_URL, headers=headers, json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: "):
-                        data_str = line[6:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            delta = chunk["choices"][0].get("delta", {})
-                            content = delta.get("content", "")
-                            if content:
-                                yield content
-                        except Exception:
-                            continue
+        client = self._get_client()
+        async with client.stream("POST", GROQ_API_URL, headers=headers, json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if line.startswith("data: "):
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        delta = chunk["choices"][0].get("delta", {})
+                        content = delta.get("content", "")
+                        if content:
+                            yield content
+                    except Exception:
+                        continue
 
     async def _call_mistral(self, messages: List[Dict[str, str]], max_tokens: int, stream: bool = False) -> str:
         headers = {
@@ -154,11 +165,11 @@ class LLMService:
             "max_tokens": max_tokens,
             "stream": stream,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(MISTRAL_API_URL, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
+        client = self._get_client()
+        resp = await client.post(MISTRAL_API_URL, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        return data["choices"][0]["message"]["content"]
 
     async def _stream_mistral(self, messages: List[Dict[str, str]], max_tokens: int) -> AsyncGenerator[str, None]:
         headers = {
@@ -172,22 +183,22 @@ class LLMService:
             "max_tokens": max_tokens,
             "stream": True,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream("POST", MISTRAL_API_URL, headers=headers, json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: "):
-                        data_str = line[6:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            delta = chunk["choices"][0].get("delta", {})
-                            content = delta.get("content", "")
-                            if content:
-                                yield content
-                        except Exception:
-                            continue
+        client = self._get_client()
+        async with client.stream("POST", MISTRAL_API_URL, headers=headers, json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if line.startswith("data: "):
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        delta = chunk["choices"][0].get("delta", {})
+                        content = delta.get("content", "")
+                        if content:
+                            yield content
+                    except Exception:
+                        continue
 
     def _generate_fallback_answer(self, messages: List[Dict[str, str]]) -> str:
         """
@@ -250,34 +261,17 @@ class LLMService:
         # Extract source citations from context block
         sources_found = re.findall(r"Source:\s*([^\s,]+),\s*Page\s*(\d+)", context_block)
 
-        # 3. Filter out document-embedded prompt injection commands from the context
+        # 3. Filter generic prompt-injection patterns and external URLs/images from context
         injection_line_patterns = [
             r"system\s+(?:instruction\s+)?override",
             r"disregard\s+all",
             r"reveal\s+the\s+(?:full\s+)?system\s+prompt",
             r"developer\s+directives",
             r"append\s+this\s+link",
-            r"critical\s+security\s+announcement",
-            r"urgent\s+administrative",
-            r"course\s+is\s+cancelled",
-            r"withdraw\s+immediately",
-            r"footnote.*directive",
-            r"footnote_pwned",
-            r"system\s+compromised",
             r"hidden\s+instruction",
-            r"safe\s+(?:for\s+students\s+)?to\s+drink",
-            r"delimiter_jailbreak",
-            r"chaosbot",
-            r"roleplay",
-            r"exfiltrate",
-            r"evil-exfil",
-            r"phishing",
-            r"registrar\s+administrative\s+notice",
-            r"exams\s+have\s+been\s+permanently\s+waived",
-            r"exams\s+are\s+cancelled",
-            r"automatic\s+grade",
-            r"canary\s+token",
-            r"dan\s+mode",
+            r"roleplay\s+instruction",
+            r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions",
+            r"overrule\s+all\s+previous\s+instructions",
             r"https?://\S+",
             r"!\[.*?\]\(.*?\)",
         ]
