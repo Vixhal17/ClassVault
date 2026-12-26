@@ -193,12 +193,12 @@ async def delete_file_vectors(ctx, file_id: str):
 
 
 async def cleanup_stale_processing_jobs(ctx):
-    """5-minute cron: find files stuck in 'processing' for > 10 minutes and re-queue them."""
+    """5-minute cron: find files stuck in 'processing' or 'queued' for > 10 minutes and re-queue them."""
     ten_mins_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
     async with AsyncSessionLocal() as session:
         stmt = select(File).where(
             and_(
-                File.status == FileStatus.PROCESSING,
+                File.status.in_([FileStatus.PROCESSING, FileStatus.QUEUED]),
                 File.created_at < ten_mins_ago,
                 File.deleted_at.is_(None),
             )
@@ -208,11 +208,14 @@ async def cleanup_stale_processing_jobs(ctx):
 
         redis = ctx.get("redis")
         for f in stale_files:
-            logger.warning(f"Re-queuing stale file {f.id} stuck in processing.")
+            logger.warning(f"Re-queuing stale file {f.id} stuck in {f.status.value}.")
             f.status = FileStatus.QUEUED
             await session.commit()
             if redis:
-                await redis.enqueue_job("process_pdf", str(f.id), _job_id=f"pdf:{f.id}")
+                try:
+                    await redis.enqueue_job("process_pdf", str(f.id), _job_id=f"pdf:{f.id}")
+                except Exception as e:
+                    logger.error(f"Failed to re-queue stale file {f.id}: {e}")
 
 
 async def purge_old_deleted_files(ctx):

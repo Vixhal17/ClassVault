@@ -11,6 +11,7 @@ import redis.asyncio as aioredis
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.logging import logger
 from app.core.queue import get_arq_pool
 from app.core.rate_limit import get_redis, check_sliding_window_rate_limit
 
@@ -140,7 +141,7 @@ async def upload_file(
         await arq_pool.enqueue_job("process_pdf", str(file_id), _job_id=f"pdf:{file_id}")
     except Exception as e:
         # Don't fail the upload request if queue worker is temporarily offline; file remains queued
-        pass
+        logger.error(f"Failed to enqueue process_pdf job for uploaded file {file_id}: {e}")
 
     return FileUploadResponse(file_id=file_id, status="queued")
 
@@ -256,10 +257,9 @@ async def retry_file_processing(
 
     try:
         arq_pool = await get_arq_pool()
-        job_key = f"pdf:{file_id}_{int(time.time())}"
-        await arq_pool.enqueue_job("process_pdf", str(file_id), _job_id=job_key)
-    except Exception:
-        pass
+        await arq_pool.enqueue_job("process_pdf", str(file_id), _job_id=f"pdf:{file_id}")
+    except Exception as e:
+        logger.error(f"Failed to enqueue process_pdf retry job for file {file_id}: {e}")
 
     return file_rec
 
@@ -329,10 +329,9 @@ async def restore_file(
     # Re-queue ingestion
     try:
         arq_pool = await get_arq_pool()
-        job_key = f"pdf:{file_id}_{int(time.time())}"
-        await arq_pool.enqueue_job("process_pdf", str(file_id), _job_id=job_key)
-    except Exception:
-        pass
+        await arq_pool.enqueue_job("process_pdf", str(file_id), _job_id=f"pdf:{file_id}")
+    except Exception as e:
+        logger.error(f"Failed to enqueue process_pdf restore job for file {file_id}: {e}")
 
     # Bump course_version in Redis to refresh cache
     try:
