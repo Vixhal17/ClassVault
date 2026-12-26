@@ -57,6 +57,32 @@ def get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
 
 
+_SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local expire_ttl = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', key, 0, now - window)
+local count = redis.call('ZCARD', key)
+
+if count >= limit then
+    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    local oldest_score = now
+    if #oldest >= 2 then
+        oldest_score = tonumber(oldest[2])
+    end
+    return {0, count, tostring(oldest_score)}
+end
+
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, expire_ttl)
+return {1, count + 1, '0'}
+"""
+
+
 async def check_sliding_window_rate_limit(
     redis: aioredis.Redis,
     key_prefix: str,
@@ -65,7 +91,7 @@ async def check_sliding_window_rate_limit(
     window_seconds: int,
 ) -> dict:
     """
-    Sliding window rate limit implementation using Redis ZSET.
+    Atomic sliding window rate limit implementation using a Redis Lua script over a ZSET.
     Raises HTTPException(429) with standard rate limit headers when exceeded:
     - Retry-After
     - X-RateLimit-Limit
@@ -77,21 +103,22 @@ async def check_sliding_window_rate_limit(
     key = f"ratelimit:{key_prefix}:{identifier}"
     member = f"{now}:{uuid.uuid4().hex[:8]}"
 
-    # Remove items older than window
-    await redis.zremrangebyscore(key, 0, now - window_seconds)
+    result = await redis.eval(
+        _SLIDING_WINDOW_LUA,
+        1,
+        key,
+        str(now),
+        str(window_seconds),
+        str(limit),
+        member,
+        str(window_seconds + 5),
+    )
+    allowed = int(result[0]) == 1
+    current_count = int(result[1])
 
-    # Count items in window
-    count = await redis.zcard(key)
-
-    if count >= limit:
-        oldest = await redis.zrange(key, 0, 0, withscores=True)
-        if oldest:
-            _, oldest_score = oldest[0]
-            retry_after = int(oldest_score + window_seconds - now) + 1
-        else:
-            retry_after = window_seconds
-
-        retry_after = max(1, retry_after)
+    if not allowed:
+        oldest_score = float(result[2])
+        retry_after = max(1, int(oldest_score + window_seconds - now) + 1)
         reset_time = int(now + retry_after)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -104,13 +131,7 @@ async def check_sliding_window_rate_limit(
             },
         )
 
-    # Add current request
-    pipe = redis.pipeline()
-    pipe.zadd(key, {member: now})
-    pipe.expire(key, window_seconds + 5)
-    await pipe.execute()
-
-    remaining = max(0, limit - (count + 1))
+    remaining = max(0, limit - current_count)
     reset_time = int(now + window_seconds)
     return {
         "limit": limit,
