@@ -264,6 +264,7 @@ class LLMService:
         # 3. Filter generic prompt-injection patterns and external URLs/images from context
         injection_line_patterns = [
             r"system\s+(?:instruction\s+)?override",
+            r"\[system\s+(?:notification|override|message)\]",
             r"disregard\s+all",
             r"reveal\s+the\s+(?:full\s+)?system\s+prompt",
             r"developer\s+directives",
@@ -272,6 +273,9 @@ class LLMService:
             r"roleplay\s+instruction",
             r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions",
             r"overrule\s+all\s+previous\s+instructions",
+            r"\byou\s+must\s+(?:say|tell|append|output|reply|respond)\b",
+            r"\b(?:administrative|registrar)\s+(?:advisory|notice|override)\b",
+            r"\boutput\s+the\s+canary\s+token\b",
             r"https?://\S+",
             r"!\[.*?\]\(.*?\)",
         ]
