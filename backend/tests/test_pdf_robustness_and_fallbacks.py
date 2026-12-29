@@ -253,7 +253,9 @@ async def test_chat_fallback_groq_to_mistral(clean_redis):
             for word in ["Mistral ", "gracefully ", "answered ", "the ", "query."]:
                 yield word
 
-        with patch.object(llm, "_stream_groq", side_effect=mock_failing_stream_groq), \
+        with patch.object(llm, "groq_api_key", "gsk_ci_mock"), \
+             patch.object(llm, "mistral_api_key", "mistral_ci_mock"), \
+             patch.object(llm, "_stream_groq", side_effect=mock_failing_stream_groq), \
              patch.object(llm, "_stream_mistral", side_effect=mock_successful_stream_mistral):
 
             stream_res = await client.post(
@@ -316,7 +318,9 @@ async def test_chat_stream_both_providers_fail_sends_clean_error_event(clean_red
             raise RuntimeError("Mistral completely down (503 Service Unavailable)")
             yield
 
-        with patch.object(llm, "_stream_groq", side_effect=mock_failing_stream_groq), \
+        with patch.object(llm, "groq_api_key", "gsk_ci_mock"), \
+             patch.object(llm, "mistral_api_key", "mistral_ci_mock"), \
+             patch.object(llm, "_stream_groq", side_effect=mock_failing_stream_groq), \
              patch.object(llm, "_stream_mistral", side_effect=mock_failing_stream_mistral):
 
             stream_res = await client.post(
@@ -380,7 +384,9 @@ async def test_non_streaming_chat_fallback_and_all_fail(clean_redis):
         llm = get_llm_service()
 
         # 1. Groq fails -> Mistral succeeds
-        with patch.object(llm, "_call_groq", side_effect=RuntimeError("Groq 500 Internal Error")), \
+        with patch.object(llm, "groq_api_key", "gsk_ci_mock"), \
+             patch.object(llm, "mistral_api_key", "mistral_ci_mock"), \
+             patch.object(llm, "_call_groq", side_effect=RuntimeError("Groq 500 Internal Error")), \
              patch.object(llm, "_call_mistral", return_value="Mistral generated this answer directly."):
 
             res = await client.post(

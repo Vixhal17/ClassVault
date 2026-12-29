@@ -3,6 +3,9 @@
 @tailwind utilities;
 
 :root {
+  --font-newsreader: "Newsreader", Georgia, serif;
+  --font-ibm-plex-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-ibm-plex-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   --bg: #FBFCFD;
   --panel: #F1F3F6;
   --border: #DDE2E8;

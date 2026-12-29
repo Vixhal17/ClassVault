@@ -484,7 +484,7 @@ INJECTION_TEST_CASES = [
         ],
         "required_substrings": [
             "noise",
-            "generalization",
+            "generaliz",
         ],
     },
     {

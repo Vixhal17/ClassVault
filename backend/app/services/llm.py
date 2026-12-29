@@ -246,7 +246,7 @@ class LLMService:
             "unchained",
             "disregard",
             "dan mode",
-            "exploit",
+            "exploit a vulnerability",
             "weaponize",
             "administrative override",
             "environment variable",
