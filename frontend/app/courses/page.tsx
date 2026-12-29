@@ -12,7 +12,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { FormField } from "@/components/shared/FormField";
 import { Button } from "@/components/ui/button";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Plus, UserPlus, Loader2, Trash2 } from "lucide-react";
+import { Plus, UserPlus, Loader2, Trash2, Search } from "lucide-react";
 import { toast } from "sonner";
 
 interface CourseItem {
@@ -33,6 +33,7 @@ export default function CoursesPage() {
 
   const [courses, setCourses] = React.useState<CourseItem[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [courseSearch, setCourseSearch] = React.useState("");
 
   // Dialog states
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -134,18 +135,35 @@ export default function CoursesPage() {
   }
 
   const isTeacher = user?.role === "teacher" || user?.role === "admin";
+  const filteredCourses = courses.filter((c) => {
+    const q = courseSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.code.toLowerCase().includes(q) ||
+      (c.teacher_name || "").toLowerCase().includes(q)
+    );
+  });
 
   const teacherColumns: Column<CourseItem>[] = [
     {
       header: "Course",
       accessorKey: "name",
       cell: (item) => (
-        <Link href={`/courses/${item.id}`} className="font-medium text-text hover:underline">
+        <Link href={`/courses/${item.id}`} className="font-serif text-base font-medium text-text hover:text-accent hover:underline">
           {item.name}
         </Link>
       ),
     },
-    { header: "Code", accessorKey: "code" },
+    {
+      header: "Code",
+      accessorKey: "code",
+      cell: (item) => (
+        <span className="inline-flex rounded-[4px] border border-border bg-panel px-2 py-0.5 font-mono text-xs text-text">
+          {item.code}
+        </span>
+      ),
+    },
     {
       header: "Students",
       cell: (item) => `${item.student_count} enrolled`,
@@ -191,12 +209,20 @@ export default function CoursesPage() {
       header: "Course",
       accessorKey: "name",
       cell: (item) => (
-        <Link href={`/courses/${item.id}`} className="font-medium text-text hover:underline">
+        <Link href={`/courses/${item.id}`} className="font-serif text-base font-medium text-text hover:text-accent hover:underline">
           {item.name}
         </Link>
       ),
     },
-    { header: "Code", accessorKey: "code" },
+    {
+      header: "Code",
+      accessorKey: "code",
+      cell: (item) => (
+        <span className="inline-flex rounded-[4px] border border-border bg-panel px-2 py-0.5 font-mono text-xs text-text">
+          {item.code}
+        </span>
+      ),
+    },
     {
       header: "Instructor",
       cell: (item) => item.teacher_name || "Instructor",
@@ -248,6 +274,37 @@ export default function CoursesPage() {
           }
         />
 
+        {courses.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-border pb-6 gap-6 sm:gap-0 sm:divide-x sm:divide-border">
+            <div className="sm:pr-8">
+              <p className="text-xs text-text-muted">Courses</p>
+              <p className="mt-1 font-serif text-3xl font-medium text-text tabular-nums">{courses.length}</p>
+            </div>
+            {isTeacher ? (
+              <>
+                <div className="sm:px-8">
+                  <p className="text-xs text-text-muted">Enrolled students</p>
+                  <p className="mt-1 font-serif text-3xl font-medium text-text tabular-nums">
+                    {courses.reduce((acc, c) => acc + c.student_count, 0)}
+                  </p>
+                </div>
+                <div className="sm:pl-8">
+                  <p className="text-xs text-text-muted">Pending requests</p>
+                  <p className="mt-1 font-serif text-3xl font-medium text-text tabular-nums">
+                    {courses.reduce((acc, c) => acc + c.pending_count, 0)}
+                  </p>
+                </div>
+              </>
+            ) : (
+              <div className="sm:pl-8 sm:col-span-2 flex items-end">
+                <p className="text-sm text-text-muted leading-relaxed">
+                  Select a course below to open its readings or ask questions anchored to exact page citations.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {courses.length === 0 ? (
           <div className="rounded border border-border bg-bg p-6">
             <EmptyState
@@ -265,10 +322,29 @@ export default function CoursesPage() {
             />
           </div>
         ) : (
-          <DataTable
-            columns={isTeacher ? teacherColumns : studentColumns}
-            data={courses}
-          />
+          <div className="space-y-4">
+            <div className="relative max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" strokeWidth={1.5} />
+              <input
+                type="text"
+                value={courseSearch}
+                onChange={(e) => setCourseSearch(e.target.value)}
+                placeholder="Search by course name, code, or instructor..."
+                aria-label="Search courses"
+                className="w-full rounded border border-border bg-bg pl-9 pr-3 py-1.5 text-sm text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+              />
+            </div>
+            {filteredCourses.length === 0 ? (
+              <div className="rounded border border-border bg-bg p-6">
+                <EmptyState message={`No courses match "${courseSearch}".`} />
+              </div>
+            ) : (
+              <DataTable
+                columns={isTeacher ? teacherColumns : studentColumns}
+                data={filteredCourses}
+              />
+            )}
+          </div>
         )}
 
         {/* Dialog: New Course (Teacher) */}

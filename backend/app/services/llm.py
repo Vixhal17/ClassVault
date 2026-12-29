@@ -39,7 +39,7 @@ class LLMService:
     def has_valid_mistral(self) -> bool:
         return bool(self.mistral_api_key and not self.mistral_api_key.startswith("placeholder"))
 
-    async def generate(self, messages: List[Dict[str, str]], max_tokens: int = 1024) -> Tuple[str, str]:
+    async def generate(self, messages: List[Dict[str, str]], max_tokens: int = 2048) -> Tuple[str, str]:
         """
         Generate non-streaming response. Tries Groq primary -> Mistral fallback -> offline test generator.
         Returns: (answer_text, provider_name)
@@ -66,7 +66,7 @@ class LLMService:
         return answer, "fallback"
 
     async def stream_generate(
-        self, messages: List[Dict[str, str]], max_tokens: int = 1024
+        self, messages: List[Dict[str, str]], max_tokens: int = 2048
     ) -> AsyncGenerator[Tuple[str, str], None]:
         """
         Stream response tokens. Tries Groq primary -> Mistral fallback -> offline generator.

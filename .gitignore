@@ -35,3 +35,4 @@ backend/eval/corpus_v2/
 backend/eval/corpus_v2_originals/
 backend/eval/corpus_v2.zip
 backend/eval/local_passages/
+.agents/skills/

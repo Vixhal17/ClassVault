@@ -23,21 +23,21 @@ export function DataTable<T extends { id: string | number }>({
 }: DataTableProps<T>) {
   if (data.length === 0) {
     return (
-      <div className="rounded border border-border bg-bg p-8 text-center text-sm text-text-muted">
+      <div className="border-t border-b border-border py-10 text-center text-sm text-text-muted">
         {emptyMessage}
       </div>
     );
   }
 
   return (
-    <div className="w-full overflow-x-auto rounded border border-border bg-bg">
+    <div className="w-full overflow-x-auto border-t border-b border-border">
       <table className="w-full text-left text-sm border-collapse">
         <thead>
-          <tr className="border-b border-border bg-panel text-xs font-medium text-text-muted">
+          <tr className="border-b border-border text-xs font-medium text-text-muted">
             {columns.map((col, idx) => (
               <th
                 key={idx}
-                className={cn("h-10 px-4 py-2 font-medium first:pl-4 last:pr-4", col.className)}
+                className={cn("h-10 px-3 py-2 font-medium first:pl-1 last:pr-1", col.className)}
               >
                 {col.header}
               </th>
@@ -50,7 +50,7 @@ export function DataTable<T extends { id: string | number }>({
               key={item.id}
               onClick={() => onRowClick?.(item)}
               className={cn(
-                "h-12 transition-colors hover:bg-panel",
+                "h-14 transition-colors hover:bg-panel/70",
                 onRowClick && "cursor-pointer"
               )}
             >
@@ -58,7 +58,7 @@ export function DataTable<T extends { id: string | number }>({
                 <td
                   key={idx}
                   className={cn(
-                    "px-4 py-2.5 text-text first:pl-4 last:pr-4 text-sm",
+                    "px-3 py-3 text-text first:pl-1 last:pr-1 text-sm",
                     col.className
                   )}
                 >

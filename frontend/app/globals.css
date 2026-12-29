@@ -3,13 +3,13 @@
 @tailwind utilities;
 
 :root {
-  --bg: #FFFFFF;
-  --panel: #F6F7F8;
-  --border: #E4E6EA;
-  --text: #1A1D21;
-  --text-muted: #5F6672;
-  --accent: #1F4E79;
-  --accent-hover: #173D60;
+  --bg: #FBFCFD;
+  --panel: #F1F3F6;
+  --border: #DDE2E8;
+  --text: #141920;
+  --text-muted: #56606E;
+  --accent: #124E5D;
+  --accent-hover: #0D3B47;
   --success: #166534;
   --success-bg: #EFF7F1;
   --warning: #8A4B08;

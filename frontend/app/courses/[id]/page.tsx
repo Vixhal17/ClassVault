@@ -13,11 +13,12 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FormField } from "@/components/shared/FormField";
 import { FileRow, FileItem } from "@/components/shared/FileRow";
 import { ChatMessage, ChatMessageItem, SourceCitation } from "@/components/shared/ChatMessage";
+import { PdfPreviewDrawer } from "@/components/shared/PdfPreviewDrawer";
 import { StatusType } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Plus, Loader2, Upload, RotateCcw, Send } from "lucide-react";
+import { Plus, Loader2, Upload, RotateCcw, Send, Square } from "lucide-react";
 import { toast } from "sonner";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -91,14 +92,24 @@ export default function CourseDetailPage() {
   // Files state keyed by unitId
   const [unitFiles, setUnitFiles] = React.useState<Record<string, BackendFileItem[]>>({});
   const [uploadingUnitId, setUploadingUnitId] = React.useState<string | null>(null);
+  const [dragUnitId, setDragUnitId] = React.useState<string | null>(null);
   const [showRecycleBin, setShowRecycleBin] = React.useState(false);
 
   // Chat / Ask state
   const [chatMessages, setChatMessages] = React.useState<ChatMessageItem[]>([]);
   const [questionInput, setQuestionInput] = React.useState("");
+  const [selectedUnitFilter, setSelectedUnitFilter] = React.useState<string>("");
   const [chatLoading, setChatLoading] = React.useState(false);
+  const [streamingMsgId, setStreamingMsgId] = React.useState<string | null>(null);
   const [chatHistoryLoaded, setChatHistoryLoaded] = React.useState(false);
   const chatEndRef = React.useRef<HTMLDivElement>(null);
+  const abortControllerRef = React.useRef<AbortController | null>(null);
+
+  // PDF preview drawer state
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const [previewSource, setPreviewSource] = React.useState<SourceCitation | null>(null);
 
   // File action dialogs
   const [deleteFileOpen, setDeleteFileOpen] = React.useState(false);
@@ -389,27 +400,43 @@ export default function CourseDetailPage() {
     }
   };
 
-  // Citation click handler -> download file
+  // Citation click handler -> open PDF preview drawer on exact page
   const handleSourceClick = async (source: SourceCitation) => {
+    setPreviewSource(source);
+    setPreviewUrl(null);
+    setPreviewOpen(true);
+    setPreviewLoading(true);
     try {
       const res = await apiFetch<{ download_url: string }>(`/files/${source.fileId}/download`);
-      window.open(res.download_url, "_blank");
+      setPreviewUrl(res.download_url);
     } catch {
-      toast.info(`Source: ${source.fileName} (Page ${source.page})`);
+      toast.error(`Unable to load preview for ${source.fileName}`);
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
+  const handleStopStreaming = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setChatLoading(false);
+    setStreamingMsgId(null);
+  };
+
   // Streaming question handler
-  const handleSendQuestion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = questionInput.trim();
+  const submitQuestion = async (rawQuestion: string) => {
+    const q = rawQuestion.trim();
     if (!q || chatLoading) return;
 
     setQuestionInput("");
     setChatLoading(true);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
+    setStreamingMsgId(assistantMsgId);
 
     // Add user message & empty assistant placeholder
     setChatMessages((prev) => [
@@ -427,7 +454,11 @@ export default function CourseDetailPage() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: "include",
-        body: JSON.stringify({ question: q }),
+        signal: controller.signal,
+        body: JSON.stringify({
+          question: q,
+          ...(selectedUnitFilter ? { unit_id: selectedUnitFilter } : {}),
+        }),
       });
 
       if (!res.ok) {
@@ -506,27 +537,49 @@ export default function CourseDetailPage() {
         }
       }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Error asking question";
-      toast.error(errMsg);
-      setChatMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId
-            ? { ...m, content: `Error: ${errMsg}` }
-            : m
-        )
-      );
+      if (err instanceof DOMException && err.name === "AbortError") {
+        toast.info("Generation stopped");
+      } else {
+        const errMsg = err instanceof Error ? err.message : "Error asking question";
+        toast.error(errMsg);
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: `Error: ${errMsg}` }
+              : m
+          )
+        );
+      }
     } finally {
+      abortControllerRef.current = null;
       setChatLoading(false);
+      setStreamingMsgId(null);
       setTimeout(() => {
         chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
       }, 100);
     }
   };
 
+  const handleSendQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitQuestion(questionInput);
+  };
+
   if (loading || !course) {
     return (
-      <div className="flex h-screen items-center justify-center bg-bg">
-        <Loader2 className="h-6 w-6 animate-spin text-text-muted" strokeWidth={1.5} />
+      <div className="min-h-screen bg-bg p-6 sm:p-10 space-y-6 max-w-5xl mx-auto">
+        <div className="space-y-2 border-b border-border pb-4">
+          <div className="h-6 w-64 rounded bg-panel border border-border" />
+          <div className="h-4 w-40 rounded bg-panel border border-border" />
+        </div>
+        <div className="flex gap-6 border-b border-border pb-2.5">
+          <div className="h-4 w-20 rounded bg-panel" />
+          <div className="h-4 w-12 rounded bg-panel" />
+        </div>
+        <div className="space-y-3">
+          <div className="h-24 w-full rounded bg-panel border border-border" />
+          <div className="h-24 w-full rounded bg-panel border border-border" />
+        </div>
       </div>
     );
   }
@@ -597,11 +650,11 @@ export default function CourseDetailPage() {
     >
       <div className="space-y-6">
         <PageHeader
-          title={`${course.code}: ${course.name}`}
+          title={course.name}
           description={
             isTeacher
-              ? `Course Code: ${course.code} • ${course.student_count} enrolled`
-              : `Instructor: ${course.teacher_name || "Faculty"} • ${course.code}`
+              ? `${course.code}, ${course.student_count} enrolled`
+              : `${course.code}, taught by ${course.teacher_name || "faculty"}`
           }
           action={
             isTeacher && course.join_code ? (
@@ -616,7 +669,7 @@ export default function CourseDetailPage() {
 
         {/* Tabs: Materials, Ask, and for teachers: Students, Requests */}
         <TabsPrimitive.Root value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsPrimitive.List className="flex border-b border-border gap-6 text-sm mb-6">
+          <TabsPrimitive.List className="flex overflow-x-auto whitespace-nowrap border-b border-border gap-5 sm:gap-6 text-sm mb-6">
             <TabsPrimitive.Trigger
               value="materials"
               className="pb-2.5 font-medium transition-colors text-text-muted hover:text-text data-[state=active]:text-accent data-[state=active]:border-b-2 data-[state=active]:border-accent"
@@ -704,12 +757,36 @@ export default function CourseDetailPage() {
                   const displayedFiles = showRecycleBin ? deletedFiles : activeFiles;
 
                   return (
-                    <section key={unit.id} className="rounded border border-border bg-bg p-4 space-y-3">
+                    <section
+                      key={unit.id}
+                      onDragOver={(e) => {
+                        if (!isTeacher || showRecycleBin) return;
+                        e.preventDefault();
+                        setDragUnitId(unit.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragUnitId === unit.id) setDragUnitId(null);
+                      }}
+                      onDrop={(e) => {
+                        if (!isTeacher || showRecycleBin) return;
+                        e.preventDefault();
+                        setDragUnitId(null);
+                        const dropped = e.dataTransfer.files?.[0];
+                        if (dropped) {
+                          handleFileUpload(unit.id, dropped);
+                        }
+                      }}
+                      className={`border-l-2 pl-5 py-1 space-y-3 transition-colors ${
+                        dragUnitId === unit.id
+                          ? "border-accent bg-panel/60 pr-4 rounded-r"
+                          : "border-border"
+                      }`}
+                    >
                       <div className="flex items-center justify-between border-b border-border pb-2">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-base font-semibold text-text">{unit.title}</h3>
+                        <div className="flex items-center gap-2.5">
+                          <h3 className="font-serif text-xl font-medium text-text">{unit.title}</h3>
                           <span className="text-xs text-text-muted">
-                            ({displayedFiles.length} {displayedFiles.length === 1 ? "file" : "files"})
+                            {displayedFiles.length} {displayedFiles.length === 1 ? "file" : "files"}
                           </span>
                         </div>
 
@@ -752,7 +829,9 @@ export default function CourseDetailPage() {
                         <p className="text-xs text-text-muted py-2">
                           {showRecycleBin
                             ? "No deleted files in this unit."
-                            : "No PDF files uploaded to this unit yet."}
+                            : isTeacher
+                              ? "No PDF files uploaded yet. Click Upload PDF or drag and drop a PDF here."
+                              : "No PDF files uploaded to this unit yet."}
                         </p>
                       ) : (
                         <div className="divide-y divide-border">
@@ -816,59 +895,126 @@ export default function CourseDetailPage() {
             )}
           </TabsPrimitive.Content>
 
-          {/* TAB: ASK (RAG Assistant with Streaming) */}
+          {/* TAB: ASK (Open Reading-Room RAG Assistant with Streaming) */}
           <TabsPrimitive.Content value="ask" className="focus:outline-none space-y-6">
-            <div className="rounded border border-border bg-bg p-6 max-w-[760px] space-y-6">
-              <div>
-                <h2 className="text-base font-semibold text-text">Course AI Assistant</h2>
-                <p className="text-sm text-text-muted mt-1">
-                  Ask questions about your course materials with page-level citations.
-                </p>
+            <div className="max-w-[900px] space-y-6">
+              {/* Header & unit scope selector */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+                <div>
+                  <h2 className="font-serif text-xl font-medium text-text">Ask this course</h2>
+                  <p className="text-sm text-text-muted mt-0.5">
+                    Answers are grounded strictly in uploaded PDFs and linked to exact pages.
+                  </p>
+                </div>
+                {units.length > 0 && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label htmlFor="chat-unit-filter" className="text-xs text-text-muted">
+                      Scope:
+                    </label>
+                    <select
+                      id="chat-unit-filter"
+                      aria-label="Filter chat by unit"
+                      value={selectedUnitFilter}
+                      onChange={(e) => setSelectedUnitFilter(e.target.value)}
+                      className="rounded border border-border bg-bg px-2.5 py-1.5 text-xs text-text focus:border-accent focus:outline-none"
+                    >
+                      <option value="">All units</option>
+                      {units.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Chat Thread */}
               <div className="min-h-[240px] max-h-[480px] overflow-y-auto space-y-4 pr-2 border-b border-border pb-6">
                 {chatMessages.length === 0 ? (
-                  <div className="py-8 text-center text-sm text-text-muted">
-                    No questions asked yet. Ask a question below to search across course documents.
+                  <div className="py-6 space-y-4 text-center">
+                    <p className="text-sm text-text-muted">
+                      No questions asked yet. Pick a starter prompt or type your own below.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {[
+                        "Summarize the key concepts covered in this course.",
+                        "List the main definitions and formulas from the uploaded PDFs.",
+                        "What are the key comparisons discussed in the lectures?",
+                      ].map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => submitQuestion(prompt)}
+                          className="rounded border border-border bg-panel px-3 py-1.5 text-xs text-text hover:border-accent hover:text-accent transition-colors text-left"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   chatMessages.map((m) => (
                     <ChatMessage
                       key={m.id}
                       message={m}
+                      isStreaming={m.id === streamingMsgId}
                       onRating={handleRating}
                       onSourceClick={handleSourceClick}
+                      onSwitchUnit={
+                        selectedUnitFilter ? () => setSelectedUnitFilter("") : undefined
+                      }
                     />
                   ))
                 )}
                 {chatLoading && chatMessages[chatMessages.length - 1]?.content === "" && (
                   <div className="flex items-center gap-2 text-xs text-text-muted py-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
-                    Searching course material...
+                    {(chatMessages[chatMessages.length - 1]?.sources?.length || 0) > 0
+                      ? `Generating answer from ${chatMessages[chatMessages.length - 1].sources!.length} retrieved sources...`
+                      : "Searching course material..."}
                   </div>
                 )}
                 <div ref={chatEndRef} />
               </div>
 
               {/* Input Form */}
-              <form onSubmit={handleSendQuestion} className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Ask a question about the course PDFs..."
+              <form onSubmit={handleSendQuestion} className="flex items-end gap-2">
+                <textarea
+                  rows={1}
+                  placeholder="Ask a question about the course PDFs... (Enter to send, Shift+Enter for newline)"
                   value={questionInput}
                   onChange={(e) => setQuestionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      submitQuestion(questionInput);
+                    }
+                  }}
                   disabled={chatLoading}
-                  className="flex-1 rounded border border-border bg-bg px-3 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="flex-1 resize-none rounded border border-border bg-bg px-3 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent focus:outline-none max-h-32"
                 />
-                <Button type="submit" variant="primary" disabled={chatLoading || !questionInput.trim()} className="gap-1.5 shrink-0">
-                  {chatLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-                  ) : (
+                {chatLoading ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={handleStopStreaming}
+                    className="gap-1.5 shrink-0"
+                  >
+                    <Square className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    Stop
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={!questionInput.trim()}
+                    className="gap-1.5 shrink-0"
+                  >
                     <Send className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                  Ask
-                </Button>
+                    Ask
+                  </Button>
+                )}
               </form>
             </div>
           </TabsPrimitive.Content>
@@ -952,6 +1098,17 @@ export default function CourseDetailPage() {
           confirmLabel="Delete"
           onConfirm={handleDeleteConfirm}
           isLoading={deleteFileLoading}
+        />
+
+        {/* Side Drawer: PDF Citation Preview */}
+        <PdfPreviewDrawer
+          open={previewOpen}
+          onOpenChange={setPreviewOpen}
+          fileName={previewSource?.fileName || "Document"}
+          page={previewSource?.page || 1}
+          url={previewUrl}
+          snippet={previewSource?.snippet}
+          loading={previewLoading}
         />
       </div>
     </AppShell>

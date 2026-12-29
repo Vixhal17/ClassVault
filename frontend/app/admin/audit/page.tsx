@@ -8,9 +8,18 @@ import { AppShell } from "@/components/shared/AppShell";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
-import { Search, RefreshCw, ChevronLeft, ChevronRight, AlertCircle, Info } from "lucide-react";
+import { Search, RefreshCw, ChevronLeft, ChevronRight, AlertCircle, Info, UserCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+
+interface PendingTeacherItem {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  created_at?: string;
+}
 
 interface AuditLogItem {
   id: string;
@@ -44,10 +53,44 @@ export default function AdminAuditPage() {
   const [pageSize] = React.useState(25);
   const [loading, setLoading] = React.useState(true);
 
-  // Filters
+  // Filters & tabs
+  const [adminView, setAdminView] = React.useState<"audit" | "teachers">("audit");
   const [search, setSearch] = React.useState("");
   const [actionFilter, setActionFilter] = React.useState("");
+  const [roleFilter, setRoleFilter] = React.useState("");
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
+
+  // Pending teachers state
+  const [pendingTeachers, setPendingTeachers] = React.useState<PendingTeacherItem[]>([]);
+  const [pendingLoading, setPendingLoading] = React.useState(false);
+  const [approvingId, setApprovingId] = React.useState<string | null>(null);
+
+  const fetchPendingTeachers = React.useCallback(async () => {
+    try {
+      setPendingLoading(true);
+      const data = await apiFetch<PendingTeacherItem[]>("/admin/teachers/pending");
+      setPendingTeachers(data);
+    } catch (err: unknown) {
+      if (err instanceof Error) {
+        toast.error(err.message);
+      }
+    } finally {
+      setPendingLoading(false);
+    }
+  }, []);
+
+  const handleApproveTeacher = async (teacher: PendingTeacherItem) => {
+    try {
+      setApprovingId(teacher.id);
+      await apiFetch(`/admin/teachers/${teacher.id}/approve`, { method: "POST" });
+      toast.success(`Approved ${teacher.email}`);
+      await fetchPendingTeachers();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to approve teacher.");
+    } finally {
+      setApprovingId(null);
+    }
+  };
 
   const fetchAuditLogs = React.useCallback(
     async (currentPage = 1, currentSearch = search, currentAction = actionFilter) => {
@@ -86,8 +129,9 @@ export default function AdminAuditPage() {
         return;
       }
       fetchAuditLogs(1);
+      fetchPendingTeachers();
     }
-  }, [authLoading, user, router, fetchAuditLogs]);
+  }, [authLoading, user, router, fetchAuditLogs, fetchPendingTeachers]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,24 +207,115 @@ export default function AdminAuditPage() {
     <AppShell userEmail={user?.email} userRole={user?.role} onSignOut={logout}>
       <div className="space-y-6">
         <PageHeader
-          title="Audit Logs"
-          description="Inspect system activity, authentication events, and course material modifications."
+          title="Admin Console"
+          description="Inspect system audit logs and approve pending teacher registrations."
           action={
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => fetchAuditLogs(page, search, actionFilter)}
-              disabled={loading}
+              onClick={() => {
+                fetchAuditLogs(page, search, actionFilter);
+                fetchPendingTeachers();
+              }}
+              disabled={loading || pendingLoading}
               className="gap-2 text-xs"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} strokeWidth={1.5} />
+              <RefreshCw className={cn("h-3.5 w-3.5", (loading || pendingLoading) && "animate-spin")} strokeWidth={1.5} />
               Refresh
             </Button>
           }
         />
 
+        {/* View switcher */}
+        <div className="flex border-b border-border gap-6 text-sm">
+          <button
+            type="button"
+            onClick={() => setAdminView("audit")}
+            className={cn(
+              "pb-2.5 font-medium transition-colors",
+              adminView === "audit"
+                ? "text-accent border-b-2 border-accent"
+                : "text-text-muted hover:text-text"
+            )}
+          >
+            Audit Logs
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminView("teachers")}
+            className={cn(
+              "pb-2.5 font-medium transition-colors inline-flex items-center gap-1.5",
+              adminView === "teachers"
+                ? "text-accent border-b-2 border-accent"
+                : "text-text-muted hover:text-text"
+            )}
+          >
+            <UserCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Pending Teachers
+            {pendingTeachers.length > 0 && (
+              <span className="rounded-[4px] bg-warning-bg text-warning px-1.5 py-0.5 text-[11px] font-mono">
+                {pendingTeachers.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {adminView === "teachers" ? (
+          <div className="border-t border-b border-border overflow-hidden">
+            {pendingLoading ? (
+              <div className="p-8 flex items-center justify-center gap-2 text-xs text-text-muted">
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                Loading pending teacher requests...
+              </div>
+            ) : pendingTeachers.length === 0 ? (
+              <div className="p-6">
+                <EmptyState message="No teacher accounts are waiting for approval." />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-bg/50 text-text-muted">
+                      <th className="py-2.5 px-4 font-medium">Name</th>
+                      <th className="py-2.5 px-4 font-medium">Email</th>
+                      <th className="py-2.5 px-4 font-medium">Requested</th>
+                      <th className="py-2.5 px-4 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {pendingTeachers.map((t) => (
+                      <tr key={t.id} className="hover:bg-bg/40 transition-colors">
+                        <td className="py-3 px-4 font-medium text-text">{t.name}</td>
+                        <td className="py-3 px-4 font-mono text-text-muted">{t.email}</td>
+                        <td className="py-3 px-4 text-text-muted">
+                          {t.created_at ? formatDate(t.created_at) : "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={approvingId === t.id}
+                            onClick={() => handleApproveTeacher(t)}
+                            className="text-xs gap-1.5"
+                          >
+                            {approvingId === t.id && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
+                            )}
+                            Approve
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
+
         {/* Filter Controls Bar */}
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between p-3.5 rounded-md border border-border bg-panel">
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between py-2">
           <form onSubmit={handleSearchSubmit} className="flex-1 flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-muted" strokeWidth={1.5} />
@@ -197,7 +332,20 @@ export default function AdminAuditPage() {
             </Button>
           </form>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="role-filter-select" className="text-xs text-text-muted shrink-0">Role:</label>
+            <select
+              id="role-filter-select"
+              aria-label="Filter by role"
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="py-1.5 px-2.5 text-xs rounded-md border border-border bg-bg text-text focus:outline-none focus:ring-1 focus:ring-primary"
+            >
+              <option value="">All Roles</option>
+              <option value="admin">admin</option>
+              <option value="teacher">teacher</option>
+              <option value="student">student</option>
+            </select>
             <label htmlFor="action-filter-select" className="text-xs text-text-muted shrink-0">Action:</label>
             <select
               id="action-filter-select"
@@ -215,6 +363,7 @@ export default function AdminAuditPage() {
               <option value="FILE_DELETE">FILE_DELETE</option>
               <option value="FILE_RESTORE">FILE_RESTORE</option>
               <option value="create_teacher">create_teacher</option>
+              <option value="approve_teacher">approve_teacher</option>
               <option value="course.join_request">course.join_request</option>
               <option value="course.review_request">course.review_request</option>
             </select>
@@ -222,7 +371,7 @@ export default function AdminAuditPage() {
         </div>
 
         {/* Audit Log Table */}
-        <div className="rounded-md border border-border bg-panel overflow-hidden">
+        <div className="border-t border-b border-border overflow-hidden">
           {logs.length === 0 && !loading ? (
             <div className="p-6">
               <EmptyState message="No audit events found matching the selected search criteria or filter." />
@@ -241,7 +390,9 @@ export default function AdminAuditPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {logs.map((item) => {
+                  {logs
+                    .filter((item) => !roleFilter || (item.user_role || "").toLowerCase() === roleFilter)
+                    .map((item) => {
                     const isExpanded = expandedId === item.id;
                     return (
                       <React.Fragment key={item.id}>
@@ -307,8 +458,8 @@ export default function AdminAuditPage() {
                           <tr className="bg-bg/60">
                             <td colSpan={6} className="p-3">
                               <div className="p-2.5 rounded border border-border bg-panel space-y-1">
-                                <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider block">
-                                  Event Metadata & Payload
+                                <span className="text-xs font-medium text-text-muted block">
+                                  Event details
                                 </span>
                                 <pre className="font-mono text-[11px] text-text overflow-x-auto whitespace-pre-wrap leading-relaxed">
                                   {JSON.stringify(item.metadata, null, 2)}
@@ -357,6 +508,8 @@ export default function AdminAuditPage() {
             </div>
           </div>
         </div>
+        </>
+        )}
       </div>
     </AppShell>
   );

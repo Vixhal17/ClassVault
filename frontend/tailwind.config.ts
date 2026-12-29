@@ -34,6 +34,7 @@ const config: Config = {
         none: "none",
       },
       fontFamily: {
+        serif: ["var(--font-newsreader)", "Georgia", "serif"],
         sans: ["var(--font-ibm-plex-sans)", "sans-serif"],
         mono: ["var(--font-ibm-plex-mono)", "monospace"],
       },
