@@ -1,0 +1,307 @@
+{
+  "generated_at": "2026-12-27 18:17:47",
+  "corpus_name": "ClassVault NPTEL B.Tech CS English Corpus v2 (Trimmed)",
+  "document_count": 10,
+  "total_pages": 497,
+  "page_share_by_subject": {
+    "Theory of Computation": {
+      "pages": 95,
+      "percent": 19.11
+    },
+    "Computer Organization": {
+      "pages": 89,
+      "percent": 17.91
+    },
+    "Software Engineering": {
+      "pages": 77,
+      "percent": 15.49
+    },
+    "Compiler Design": {
+      "pages": 77,
+      "percent": 15.49
+    },
+    "Data Structures and Algorithms": {
+      "pages": 64,
+      "percent": 12.88
+    },
+    "Computer Networks": {
+      "pages": 50,
+      "percent": 10.06
+    },
+    "Operating Systems": {
+      "pages": 45,
+      "percent": 9.05
+    }
+  },
+  "originals_dir": "backend/eval/corpus_v2_originals/ (gitignored)",
+  "documents": [
+    {
+      "filename": "dsa_lec1_intro.pdf",
+      "original_filename": "dsa_lec1.pdf",
+      "original_page_range": "1-30",
+      "subject": "Data Structures and Algorithms",
+      "course_id": "106102064",
+      "course_title": "Data Structures and Algorithms",
+      "instructor": "Dr. Naveen Garg (IIT Delhi)",
+      "lectures_covered": "Lecture 1: Introduction to Data Structures and Algorithms",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106102064/downloads",
+      "url": "https://drive.google.com/file/d/0BzTQ7doC5eGScE01dG1IM2ZBeFE/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 30,
+      "size_bytes": 446013,
+      "sha256": "17cfed11c69886f8db95e5f5975fa9b5a454fdc3a9b525f9f15110f597a0fe2d"
+    },
+    {
+      "filename": "dsa_lec2_stacks.pdf",
+      "original_filename": "dsa_lec2.pdf",
+      "original_page_range": "1-34",
+      "subject": "Data Structures and Algorithms",
+      "course_id": "106102064",
+      "course_title": "Data Structures and Algorithms",
+      "instructor": "Dr. Naveen Garg (IIT Delhi)",
+      "lectures_covered": "Lecture 2: Stacks",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106102064/downloads",
+      "url": "https://drive.google.com/file/d/0BzTQ7doC5eGSU01HY3lUVEdhemM/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 34,
+      "size_bytes": 546760,
+      "sha256": "4a654b7fe058e67accea5fe6628e347558c86140306a5b1fdb84495649376e02"
+    },
+    {
+      "filename": "os_lec1_syscalls_p1.pdf",
+      "original_filename": "os_lec1.pdf",
+      "original_page_range": "1-19",
+      "subject": "Operating Systems",
+      "course_id": "106102132",
+      "course_title": "Operating Systems",
+      "instructor": "Prof. Sorav Bansal (IIT Delhi)",
+      "lectures_covered": "Lecture 1: Introduction to UNIX System Calls Part 1",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106102132/downloads",
+      "url": "https://drive.google.com/file/d/1VUyddsh5nAtrMpO_eASA3OMtsmzyhf8A/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 19,
+      "size_bytes": 582417,
+      "sha256": "25f2ec512c09076eb1673a8d2fcd2ad7f96bf03eead436806385c6c2f9516a46"
+    },
+    {
+      "filename": "os_lec2_syscalls_p2.pdf",
+      "original_filename": "os_lec2.pdf",
+      "original_page_range": "1-26",
+      "subject": "Operating Systems",
+      "course_id": "106102132",
+      "course_title": "Operating Systems",
+      "instructor": "Prof. Sorav Bansal (IIT Delhi)",
+      "lectures_covered": "Lecture 2: Introduction to UNIX System Calls Part 2",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106102132/downloads",
+      "url": "https://drive.google.com/file/d/1dfsxljvoRHD8juNXVxzRjLqdIV9naLvf/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 26,
+      "size_bytes": 1635914,
+      "sha256": "2e99d7eda33f27d0af14eae3993b9e2a67817518ad91676283abf7643049903c"
+    },
+    {
+      "filename": "cn_lec1_intro.pdf",
+      "original_filename": "cn_lec1.pdf",
+      "original_page_range": "1-20",
+      "subject": "Computer Networks",
+      "course_id": "106105183",
+      "course_title": "Computer Networks and Internet Protocol",
+      "instructor": "Prof. Soumya Kanti Ghosh (IIT Kharagpur)",
+      "lectures_covered": "Lecture 1: Introduction",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106105183/downloads",
+      "url": "https://drive.google.com/file/d/1sLUHGGR5axJ_nYL67fcZKKNfZHuN8t7I/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 20,
+      "size_bytes": 5862107,
+      "sha256": "b06fbec0b6677aaa351f726925f3ee6ea19c70ff69b7f75766a909584ace2ca5"
+    },
+    {
+      "filename": "cn_lec2_osi_tcpip.pdf",
+      "original_filename": "cn_lec2.pdf",
+      "original_page_range": "1-30",
+      "subject": "Computer Networks",
+      "course_id": "106105183",
+      "course_title": "Computer Networks and Internet Protocol",
+      "instructor": "Prof. Soumya Kanti Ghosh (IIT Kharagpur)",
+      "lectures_covered": "Lecture 2: Protocol Stacks - OSI and TCP/IP",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106105183/downloads",
+      "url": "https://drive.google.com/file/d/1EUBw9-FbMW-x-WK5snFWmYsDEykAXZtI/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 30,
+      "size_bytes": 9202115,
+      "sha256": "0064baa28d167a945a635346434a01f04001e52cf9689696149d0725f1d7657d"
+    },
+    {
+      "filename": "coa_lec1_to_5_intro_isa.pdf",
+      "original_filename": "coa_week1.pdf",
+      "original_page_range": "5-93",
+      "subject": "Computer Organization",
+      "course_id": "106105163",
+      "course_title": "Computer Organization and Architecture",
+      "instructor": "Prof. Indranil Sengupta & Prof. Kamalika Datta (IIT Kharagpur)",
+      "lectures_covered": "Lectures 1-5: Evolution of Computer Systems, Basic Operation, Memory Addressing & Languages, Software/Architecture Types, Instruction Set Architecture",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106105163/downloads",
+      "url": "https://drive.google.com/file/d/1jgy5Kb_jrPDCbVUCX7DDRWthQYRpI8lE/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 89,
+      "size_bytes": 4833414,
+      "sha256": "97eb62e459c4bbeb1aebc192a32d85e0338bdb3e5dff3eee4e2f135f8f8aeba8"
+    },
+    {
+      "filename": "se_lec1_to_5_sdlc_intro.pdf",
+      "original_filename": "se_week1.pdf",
+      "original_page_range": "5-81",
+      "subject": "Software Engineering",
+      "course_id": "106105182",
+      "course_title": "Software Engineering",
+      "instructor": "Prof. Rajib Mall (IIT Kharagpur)",
+      "lectures_covered": "Lectures 1-5: Software Engineering Introduction & Lifecycle Models",
+      "language": "English",
+      "source_page": "https://nptel.ac.in/courses/106105182/downloads",
+      "url": "https://drive.google.com/file/d/1denkMyHy8k3EHtVhkETeX2QHjzsC37-j/view",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 77,
+      "size_bytes": 9438946,
+      "sha256": "f74148a63fde11477176eed3b6f763be3e70d4a0b0e10b995fd60e30cc4fbed8"
+    },
+    {
+      "filename": "toc_lec1_to_3.pdf",
+      "subject": "Theory of Computation",
+      "course_id": "106104028",
+      "source_page": "https://nptel.ac.in/courses/106104028/downloads",
+      "url": "https://drive.google.com/file/d/13z743HfdEnlshb-oA4tllC5OnY66zq4w/view",
+      "part_urls": [
+        "https://drive.google.com/file/d/13z743HfdEnlshb-oA4tllC5OnY66zq4w/view",
+        "https://drive.google.com/file/d/1B6yxZSkb-68UiIKr55koH_NIQ-gAASzh/view",
+        "https://drive.google.com/file/d/1JqgAcGmRqbky0Ha1AzDyTW8CCkigWMQN/view"
+      ],
+      "lectures_covered": "Lecture 1 What is theory of Computation? Set of membership probl; Lecture 2 Introduction to Finite Automaton (Refer Slide Time: 0:; Lecture 3 Finite Automata Continued, Deterministic Finite Automa",
+      "language": "English (verified from extracted text)",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 95,
+      "size_bytes": 23984737,
+      "sha256": "8e1cc4bd83537e983ef16640c602c87dd70b78d456e60c4e2b55f3328e242af7",
+      "parts": [
+        {
+          "lec": 1,
+          "view_url": "https://drive.google.com/file/d/13z743HfdEnlshb-oA4tllC5OnY66zq4w/view",
+          "pages": 22,
+          "chars": 25161,
+          "sha256": "5d3ff06392fe303c2e341c32b7646abbc0f76bd57674d067b2fe479283374ebc"
+        },
+        {
+          "lec": 2,
+          "view_url": "https://drive.google.com/file/d/1B6yxZSkb-68UiIKr55koH_NIQ-gAASzh/view",
+          "pages": 40,
+          "chars": 29145,
+          "sha256": "cb123ce4292410b38eb13592c7178c646c7e94db97e23e07beea48416a6f8cd7"
+        },
+        {
+          "lec": 3,
+          "view_url": "https://drive.google.com/file/d/1JqgAcGmRqbky0Ha1AzDyTW8CCkigWMQN/view",
+          "pages": 33,
+          "chars": 24499,
+          "sha256": "c95ce7e31cf44a8304d46206d5eec43b1cd7f365eda0fa81b1762ee4e82ee554"
+        }
+      ],
+      "course_title": "Theory of Computation",
+      "instructor": "Prof. Somenath Biswas (IIT Kanpur)"
+    },
+    {
+      "filename": "cd_lec1_to_5.pdf",
+      "subject": "Compiler Design",
+      "course_id": "106105190",
+      "source_page": "https://nptel.ac.in/courses/106105190/downloads",
+      "url": "https://drive.google.com/file/d/1v8wNDAYlkCJMYxB_H4cKalC6RX4UonJ2/view",
+      "part_urls": [
+        "https://drive.google.com/file/d/1v8wNDAYlkCJMYxB_H4cKalC6RX4UonJ2/view",
+        "https://drive.google.com/file/d/1UL5pyf_cq8GfGoupz5QW9rj-CmF8WzRZ/view",
+        "https://drive.google.com/file/d/1n7H48L1y8JUSM319qUHpoZC9PQIxVmsO/view",
+        "https://drive.google.com/file/d/14awQpcc72Jg0O1vliDvPjB728bH9Ronr/view",
+        "https://drive.google.com/file/d/1IS9mws-BbCS0L4W55LD20REEWxfhyuUr/view"
+      ],
+      "lectures_covered": "Lecture \u2013 01 Introduction So, welcome to this course on Compiler De; Lecture \u2013 02 Introduction (Contd; Lecture \u2013 03 Introduction (Contd; Lecture \u2013 04 Introduction (Contd; Lecture \u2013 05 Introduction (Contd",
+      "language": "English (verified from extracted text)",
+      "license": "CC BY-NC-SA (as stated on NPTEL official site: https://nptel.ac.in/)",
+      "page_count": 77,
+      "size_bytes": 2770068,
+      "sha256": "12161f4ff8db873e542f348eb7af51f060df42d1d1175fe0c41c59ea180901b4",
+      "parts": [
+        {
+          "lec": 1,
+          "view_url": "https://drive.google.com/file/d/1v8wNDAYlkCJMYxB_H4cKalC6RX4UonJ2/view",
+          "pages": 15,
+          "chars": 28809,
+          "sha256": "6d62fa9bd9d9c58ae2968ad4406ae7fcc36c75ab723fda4e2caba91d2d9d9083"
+        },
+        {
+          "lec": 2,
+          "view_url": "https://drive.google.com/file/d/1UL5pyf_cq8GfGoupz5QW9rj-CmF8WzRZ/view",
+          "pages": 15,
+          "chars": 26634,
+          "sha256": "62529c3f062a77a267334cd2b06f3bda17fcec003b3033a51ed05577bad031c7"
+        },
+        {
+          "lec": 3,
+          "view_url": "https://drive.google.com/file/d/1n7H48L1y8JUSM319qUHpoZC9PQIxVmsO/view",
+          "pages": 16,
+          "chars": 27422,
+          "sha256": "d958b50e0e4789c4cb3c6bd07fe79a1748c2986bfcd63faccbed179d7a166707"
+        },
+        {
+          "lec": 4,
+          "view_url": "https://drive.google.com/file/d/14awQpcc72Jg0O1vliDvPjB728bH9Ronr/view",
+          "pages": 16,
+          "chars": 29610,
+          "sha256": "c65915b9300ee9bb0d41c1d11f25ef7fb1dacd41600224be1376ce599f1bf62d"
+        },
+        {
+          "lec": 5,
+          "view_url": "https://drive.google.com/file/d/1IS9mws-BbCS0L4W55LD20REEWxfhyuUr/view",
+          "pages": 15,
+          "chars": 24968,
+          "sha256": "4439210fa4f05334e2d9bd37210f78f73045bb4817067d134171db0951d427f1"
+        }
+      ],
+      "course_title": "Compiler Design",
+      "instructor": "Prof. Santanu Chattopadhyay (IIT Kharagpur)"
+    }
+  ],
+  "excluded_non_english_originals": [
+    {
+      "filename": "dbms_week1.pdf",
+      "subject": "DBMS",
+      "language": "Gujarati",
+      "page_count": 1130,
+      "reason": "Non-English translation (Gujarati); excluded from English corpus_v2/"
+    },
+    {
+      "filename": "dbms_week2.pdf",
+      "subject": "DBMS",
+      "language": "Bengali",
+      "page_count": 1038,
+      "reason": "Non-English translation (Bengali); excluded from English corpus_v2/"
+    },
+    {
+      "filename": "coa_week2.pdf",
+      "subject": "Computer Organization",
+      "language": "Bengali",
+      "page_count": 1161,
+      "reason": "Non-English translation (Bengali); excluded from English corpus_v2/"
+    },
+    {
+      "filename": "ml_week1.pdf",
+      "subject": "Machine Learning",
+      "language": "Bengali",
+      "page_count": 729,
+      "reason": "Non-English translation (Bengali); excluded from English corpus_v2/"
+    }
+  ]
+}

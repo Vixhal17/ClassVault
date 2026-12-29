@@ -31,3 +31,7 @@ Thumbs.db
 
 screenshots/
 frontend/src/components/auth/auth-demo-user-data.ts
+backend/eval/corpus_v2/
+backend/eval/corpus_v2_originals/
+backend/eval/corpus_v2.zip
+backend/eval/local_passages/

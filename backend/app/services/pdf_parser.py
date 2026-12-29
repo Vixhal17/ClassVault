@@ -19,9 +19,11 @@ class TransientPdfError(Exception):
 
 
 def clean_text(text: str) -> str:
-    """Normalize whitespace and remove non-printable characters."""
+    """Normalize whitespace and remove zero-width / non-printable obfuscation characters."""
     if not text:
         return ""
+    # Strip zero-width & BOM characters often used to obfuscate prompt injections
+    text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]", "", text)
     # Replace non-breaking spaces and tabs with standard space
     text = text.replace("\xa0", " ").replace("\t", " ")
     # Replace multiple spaces/newlines with single space/newline

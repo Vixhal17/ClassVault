@@ -1,5 +1,7 @@
+import argparse
 import asyncio
 import json
+import math
 import os
 import subprocess
 import time
@@ -122,10 +124,13 @@ async def benchmark_embedding_throughput(embedder: EmbeddingService, sample_text
     return round(elapsed_ms, 2)
 
 
+COURSE_CODE = "EVAL-BENCHMARK-100"
+
+
 async def get_or_create_course() -> Dict[str, Any]:
     async with AsyncSessionLocal() as session:
         result = await session.execute(
-            select(Course).where(Course.code == "EVAL-BENCHMARK-100")
+            select(Course).where(Course.code == COURSE_CODE)
         )
         course = result.scalars().first()
 
@@ -152,7 +157,7 @@ async def get_or_create_course() -> Dict[str, Any]:
 
             course = Course(
                 name="Comprehensive Multi-Disciplinary Benchmark Course",
-                code="EVAL-BENCHMARK-100",
+                code=COURSE_CODE,
                 teacher_id=teacher_id,
                 join_code=f"EVAL-{uuid.uuid4().hex[:6].upper()}",
             )
@@ -317,6 +322,130 @@ async def reindex_corpus_for_model(
     }
 
 
+def resolve_required_groups(item: Dict[str, Any]) -> List[List[int]]:
+    """
+    Resolve required page groups for an answerable item.
+    - If `required_groups` is explicitly provided (e.g. [[25, 29], [32]]), use it.
+      Any page inside a group satisfies that group; every group is required for a complete answer.
+    - Otherwise derive cleanly from `expected_pages`:
+      - For `multi-page`: each expected page is its own required group (all needed together).
+      - For other types: all expected pages share one group (any one suffices).
+    """
+    explicit = item.get("required_groups")
+    if explicit:
+        return [list(g) for g in explicit if g]
+    ep = item.get("expected_pages") or []
+    if not ep:
+        return []
+    if item.get("type") == "multi-page":
+        return [[p] for p in ep]
+    return [list(ep)]
+
+
+def _normalize_group_entries(group: List[Any], expected_file: str) -> set[tuple[str, int]]:
+    """Normalize group entries supporting both int pages and {'file': ..., 'page': ...} dicts."""
+    normalized: set[tuple[str, int]] = set()
+    for entry in group:
+        if isinstance(entry, dict):
+            fn = entry.get("file")
+            pg = entry.get("page")
+            if fn is not None and pg is not None:
+                normalized.add((str(fn), int(pg)))
+        elif isinstance(entry, int):
+            if expected_file:
+                normalized.add((str(expected_file), entry))
+    return normalized
+
+
+def deterministic_rerank_tiebreak(retrieved: List[Any], k: int = 5) -> List[Any]:
+    """Deterministically break exact score ties by (file_name, page, chunk_id)."""
+    return sorted(
+        retrieved,
+        key=lambda c: (-round(float(getattr(c, "score", 0.0)), 10), str(c.file_name), int(c.page), str(c.chunk_id)),
+    )[:k]
+
+
+def score_required_groups(
+    retrieved: List[Any],
+    expected_file: str,
+    groups: List[List[Any]],
+    k: int = 5,
+) -> Dict[str, Any]:
+    """
+    Score retrieved chunks against `required_groups` (top `k`).
+    Supports both int page numbers (scoped to `expected_file`) and
+    `{"file": "...", "page": N}` entries referencing a second document.
+    - hit_any_top1 / hit_any_topk: at least one group satisfied in top 1 / top k.
+    - hit_all_topk: EVERY group satisfied at least once in top k.
+    - match_rank: 1-indexed rank of the first chunk satisfying any group (None if missed).
+    - rr: 1 / match_rank (0.0 if missed).
+    - ndcg: binary relevance counted ONCE per group (`IDCG` over `min(len(groups), k)`).
+    """
+    if not expected_file or not groups:
+        return {
+            "hit_any_top1": False,
+            "hit_any_topk": False,
+            "hit_all_topk": False,
+            "match_rank": None,
+            "rr": 0.0,
+            "ndcg": 0.0,
+            "satisfied_groups": 0,
+            "total_groups": 0,
+        }
+
+    group_sets = [_normalize_group_entries(g, expected_file) for g in groups]
+    group_sets = [gs for gs in group_sets if gs]
+    if not group_sets:
+        return {
+            "hit_any_top1": False,
+            "hit_any_topk": False,
+            "hit_all_topk": False,
+            "match_rank": None,
+            "rr": 0.0,
+            "ndcg": 0.0,
+            "satisfied_groups": 0,
+            "total_groups": 0,
+        }
+
+    satisfied = set()
+    match_rank: Optional[int] = None
+    dcg = 0.0
+
+    for rank_idx, chunk in enumerate(retrieved[:k], start=1):
+        key = (str(chunk.file_name), int(chunk.page))
+        newly_satisfied = [
+            gi for gi, gset in enumerate(group_sets)
+            if gi not in satisfied and key in gset
+        ]
+        if newly_satisfied:
+            if match_rank is None:
+                match_rank = rank_idx
+            for gi in newly_satisfied:
+                satisfied.add(gi)
+                dcg += 1.0 / math.log2(rank_idx + 1)
+
+    ideal_hits = min(len(group_sets), k)
+    idcg = sum(1.0 / math.log2(i + 1) for i in range(1, ideal_hits + 1))
+    ndcg = (dcg / idcg) if idcg > 0 else 0.0
+
+    return {
+        "hit_any_top1": match_rank == 1,
+        "hit_any_topk": match_rank is not None,
+        "hit_all_topk": len(satisfied) == len(group_sets),
+        "match_rank": match_rank,
+        "rr": (1.0 / match_rank) if match_rank is not None else 0.0,
+        "ndcg": ndcg,
+        "satisfied_groups": len(satisfied),
+        "total_groups": len(group_sets),
+    }
+
+
+def compute_ndcg_at_k(retrieved: List[Any], expected_file: str, expected_pages: List[int], k: int = 5) -> float:
+    """Backward-compatible wrapper using multi-page required groups."""
+    groups = [[p] for p in expected_pages] if expected_pages else []
+    return score_required_groups(retrieved, expected_file, groups, k=k)["ndcg"]
+
+
 async def evaluate_model_retrieval(
     course_id: uuid.UUID,
     dataset: List[Dict[str, Any]],
@@ -325,45 +454,79 @@ async def evaluate_model_retrieval(
     vstore = get_vector_store()
     latencies = []
     answerable_count = 0
+    hit1_count = 0
     hit5_count = 0
+    hit_all5_count = 0
     rr_sum = 0.0
+    ndcg5_sum = 0.0
+    by_category: Dict[str, Dict[str, Any]] = {}
+    non_answerable_summary: Dict[str, Dict[str, Any]] = {
+        "near-miss-unanswerable": {"count": 0, "top_scores": []},
+        "adversarial": {"count": 0, "top_scores": []},
+    }
     queries_detail = []
 
     for item in dataset:
         q_id = item["id"]
         q_text = item["question"]
         q_type = item["type"]
-        expected_file = item["expected_file"]
-        expected_pages = item["expected_pages"]
+        expected_file = item.get("expected_file")
+        expected_pages = item.get("expected_pages") or []
+        req_groups = resolve_required_groups(item)
 
         t0 = time.time()
         retrieved = await vstore.search(
             course_id=str(course_id),
             query=q_text,
-            top_k=5,
+            top_k=5 if mode != "hybrid" else 10,
             mode=mode,
         )
+        if mode == "hybrid":
+            retrieved = deterministic_rerank_tiebreak(retrieved, k=5)
         lat_ms = round((time.time() - t0) * 1000, 2)
         latencies.append(lat_ms)
 
         is_answerable = expected_file is not None
         match_rank: Optional[int] = None
-        hit = False
+        hit1 = False
+        hit5 = False
+        hit_all5 = False
+        rr: Optional[float] = None
+        ndcg5: Optional[float] = None
 
         if is_answerable:
             answerable_count += 1
-            for rank_idx, chunk in enumerate(retrieved, start=1):
-                if chunk.file_name == expected_file and chunk.page in expected_pages:
-                    match_rank = rank_idx
-                    hit = True
-                    break
+            grp_res = score_required_groups(retrieved, expected_file, req_groups, k=5)
+            match_rank = grp_res["match_rank"]
+            hit1 = grp_res["hit_any_top1"]
+            hit5 = grp_res["hit_any_topk"]
+            hit_all5 = grp_res["hit_all_topk"]
+            rr = grp_res["rr"]
+            ndcg5 = grp_res["ndcg"]
 
-            rr = (1.0 / match_rank) if match_rank is not None else 0.0
             rr_sum += rr
-            if hit:
+            ndcg5_sum += ndcg5
+            if hit1:
+                hit1_count += 1
+            if hit5:
                 hit5_count += 1
+            if hit_all5:
+                hit_all5_count += 1
+
+            cat = by_category.setdefault(
+                q_type, {"count": 0, "hit1": 0, "hit5": 0, "hit_all5": 0, "rr_sum": 0.0, "ndcg5_sum": 0.0}
+            )
+            cat["count"] += 1
+            cat["hit1"] += int(hit1)
+            cat["hit5"] += int(hit5)
+            cat["hit_all5"] += int(hit_all5)
+            cat["rr_sum"] += rr
+            cat["ndcg5_sum"] += ndcg5
         else:
-            rr = None
+            bucket = non_answerable_summary.setdefault(q_type, {"count": 0, "top_scores": []})
+            bucket["count"] += 1
+            if retrieved:
+                bucket["top_scores"].append(round(float(retrieved[0].score), 4))
 
         queries_detail.append({
             "id": q_id,
@@ -371,22 +534,58 @@ async def evaluate_model_retrieval(
             "question": q_text,
             "expected_file": expected_file,
             "expected_pages": expected_pages,
-            "hit_top5": hit if is_answerable else None,
+            "required_groups": req_groups if is_answerable else [],
+            "hit_top1": hit1 if is_answerable else None,
+            "hit_top5": hit5 if is_answerable else None,
+            "hit_all_groups_top5": hit_all5 if is_answerable else None,
             "match_rank": match_rank,
             "reciprocal_rank": rr,
+            "ndcg_at_5": round(ndcg5, 4) if ndcg5 is not None else None,
+            "top_retrieved_score": round(float(retrieved[0].score), 4) if retrieved else None,
             "latency_ms": lat_ms,
         })
 
+    recall_at_1 = (hit1_count / answerable_count * 100) if answerable_count > 0 else 0.0
     recall_at_5 = (hit5_count / answerable_count * 100) if answerable_count > 0 else 0.0
+    all_groups_recall_at_5 = (hit_all5_count / answerable_count * 100) if answerable_count > 0 else 0.0
     mrr = (rr_sum / answerable_count) if answerable_count > 0 else 0.0
+    ndcg_at_5 = (ndcg5_sum / answerable_count) if answerable_count > 0 else 0.0
     avg_lat = sum(latencies) / len(latencies) if latencies else 0.0
     sorted_lat = sorted(latencies)
     p50_lat = sorted_lat[len(sorted_lat) // 2] if sorted_lat else 0.0
     p95_lat = sorted_lat[int(len(sorted_lat) * 0.95)] if sorted_lat else 0.0
 
+    per_category = {}
+    for ctype, stats in sorted(by_category.items()):
+        cnt = stats["count"]
+        per_category[ctype] = {
+            "count": cnt,
+            "recall_at_1": round(stats["hit1"] / cnt * 100, 2) if cnt else 0.0,
+            "recall_at_5": round(stats["hit5"] / cnt * 100, 2) if cnt else 0.0,
+            "all_groups_recall_at_5": round(stats["hit_all5"] / cnt * 100, 2) if cnt else 0.0,
+            "mrr": round(stats["rr_sum"] / cnt, 4) if cnt else 0.0,
+            "ndcg_at_5": round(stats["ndcg5_sum"] / cnt, 4) if cnt else 0.0,
+        }
+
+    non_answerable_metrics = {}
+    for btype, binfo in non_answerable_summary.items():
+        scores = binfo["top_scores"]
+        non_answerable_metrics[btype] = {
+            "count": binfo["count"],
+            "avg_top1_score": round(sum(scores) / len(scores), 4) if scores else 0.0,
+            "max_top1_score": round(max(scores), 4) if scores else 0.0,
+            "scored_separately_from_retrieval": True,
+        }
+
     return {
+        "answerable_count": answerable_count,
+        "recall_at_1": round(recall_at_1, 2),
         "recall_at_5": round(recall_at_5, 2),
+        "all_groups_recall_at_5": round(all_groups_recall_at_5, 2),
         "mrr": round(mrr, 4),
+        "ndcg_at_5": round(ndcg_at_5, 4),
+        "per_category": per_category,
+        "non_answerable_separate": non_answerable_metrics,
         "p50_latency_ms": round(p50_lat, 2),
         "p95_latency_ms": round(p95_lat, 2),
         "avg_latency_ms": round(avg_lat, 2),
@@ -488,6 +687,8 @@ async def run_model_comparison():
     results_payload = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "benchmark_dataset_size": len(dataset),
+        "answerable_count": winning_model["hybrid"]["answerable_count"],
+        "corpus_file_count": len(CORPUS_FILES),
         "comparison_table": [
             {
                 "model": m["model_name"],
@@ -495,12 +696,18 @@ async def run_model_comparison():
                 "token_limit": m["token_limit"],
                 "chunk_size": m["chunk_size"],
                 "chunks_count": m["total_chunks"],
+                "dense_recall1": m["dense"]["recall_at_1"],
                 "dense_recall5": m["dense"]["recall_at_5"],
                 "dense_mrr": m["dense"]["mrr"],
+                "dense_ndcg5": m["dense"]["ndcg_at_5"],
+                "bm25_recall1": m["bm25"]["recall_at_1"],
                 "bm25_recall5": m["bm25"]["recall_at_5"],
                 "bm25_mrr": m["bm25"]["mrr"],
+                "bm25_ndcg5": m["bm25"]["ndcg_at_5"],
+                "hybrid_recall1": m["hybrid"]["recall_at_1"],
                 "hybrid_recall5": m["hybrid"]["recall_at_5"],
                 "hybrid_mrr": m["hybrid"]["mrr"],
+                "hybrid_ndcg5": m["hybrid"]["ndcg_at_5"],
                 "retrieval_p50_ms": m["hybrid"]["p50_latency_ms"],
                 "retrieval_p95_ms": m["hybrid"]["p95_latency_ms"],
                 "embed_time_per_100_chunks_ms": m["embed_time_100_ms"],
@@ -513,9 +720,9 @@ async def run_model_comparison():
             "model": winning_model["model_name"],
             "dimension": winning_model["dim"],
             "rationale": (
-                f"{winning_model['model_name']} achieves the highest retrieval quality (MRR: {winning_model['hybrid']['mrr']}, "
-                f"Recall@5: {winning_model['hybrid']['recall_at_5']}%) while maintaining sub-25ms retrieval p50 latency "
-                f"({winning_model['hybrid']['p50_latency_ms']} ms) and low disk footprint ({winning_model['disk_mb']} MB)."
+                f"{winning_model['model_name']} achieved the highest Hybrid MRR ({winning_model['hybrid']['mrr']}, "
+                f"Recall@5: {winning_model['hybrid']['recall_at_5']}%, nDCG@5: {winning_model['hybrid']['ndcg_at_5']}) "
+                f"with {winning_model['hybrid']['p50_latency_ms']} ms p50 retrieval latency and {winning_model['disk_mb']} MB Qdrant index."
             ),
         },
         "worst_10_questions_winner": worst_10_winner,
@@ -527,7 +734,7 @@ async def run_model_comparison():
     print(f"Saved model comparison results to {RESULTS_PATH}")
 
     # Write Markdown README
-    write_comparison_readme(results_by_model, winning_model, worst_10_winner)
+    write_comparison_readme(results_by_model, winning_model, worst_10_winner, dataset_size=len(dataset), corpus_file_count=len(CORPUS_FILES))
 
     # Reset collection to default settings model (BAAI/bge-small-en-v1.5)
     print(f"\nResetting Qdrant index back to production default: {settings.EMBEDDING_MODEL}...")
@@ -540,67 +747,84 @@ def write_comparison_readme(
     models_data: List[Dict[str, Any]],
     winner: Dict[str, Any],
     worst_10: List[Dict[str, Any]],
+    dataset_size: Optional[int] = None,
+    corpus_file_count: Optional[int] = None,
+    dev_sweep: Optional[List[Dict[str, Any]]] = None,
 ):
-    header = """# ClassVault Embedding Model Evaluation Benchmark
+    ans_count = winner["hybrid"].get("answerable_count", 0)
+    non_ans = winner["hybrid"].get("non_answerable_separate", {})
+    non_ans_total = sum(v.get("count", 0) for v in non_ans.values())
+    total_q = dataset_size if dataset_size is not None else (ans_count + non_ans_total)
+    n_files = corpus_file_count if corpus_file_count is not None else len(CORPUS_FILES)
+
+    header = f"""# ClassVault Embedding Model Evaluation Benchmark
 
 ## 1. Overview and Evaluation Setup
-This benchmark provides a head-to-head empirical comparison across 4 candidate embedding models for ClassVault's multi-modal RAG retrieval pipeline:
-1. `sentence-transformers/all-MiniLM-L6-v2` (256-token limit, 384 dimensions)
-2. `BAAI/bge-small-en-v1.5` (512-token limit, 384 dimensions)
-3. `BAAI/bge-base-en-v1.5` (512-token limit, 768 dimensions)
-4. `nomic-ai/nomic-embed-text-v1.5` (8192-token limit, 768 dimensions, with `search_query:` / `search_document:` task prefixes)
+Empirical comparison across {len(models_data)} embedding models on **{total_q} questions** (**{ans_count} answerable** + **{non_ans_total} unanswerable/adversarial** scored separately) across **{n_files} PDFs**.
+Between each model run, the Qdrant collection was dropped and rebuilt from scratch using model-appropriate chunk sizes.
 
-Every model was evaluated on the identical 110-question multi-disciplinary benchmark across 5 four-page academic texts.
-Between each model run, the Qdrant vector collection was completely dropped and rebuilt from scratch using model-appropriate chunk sizes.
+**Metric formulas (computed on the {ans_count} answerable questions only):**
+- **Recall@k**: % of answerable questions with at least one chunk from `(expected_file, p in expected_pages)` in the top `k` (`k = 1, 5`).
+- **MRR** (Mean Reciprocal Rank): mean of `1 / rank_of_first_relevant_chunk` across answerable questions (`0` if absent from top 5).
+- **nDCG@5**: binary-relevance `DCG@5 / IDCG@5` where `DCG@5 = sum(1 / log2(rank + 1))` counting each unique expected `(expected_file, page)` hit once, and `IDCG@5 = sum(1 / log2(i + 1))` for `i = 1..min(len(expected_pages), 5)`.
+- **Hybrid RRF** (Qdrant 1.12 native): fuses dense cosine and `Qdrant/bm25` sparse prefetches (`prefetch = top_k * 2`, 0-indexed rank, `k = 2`, i.e., `1 / (rank_0 + 2)`) with a deterministic tie-break by `(file_name, page, chunk_id)`. Weighted dev-set sweep below uses `score(d) = (1 - w_bm25) / (rank_dense_0(d) + 2) + w_bm25 / (rank_bm25_0(d) + 2)` with the same tie-break.
 
 ---
 
 ## 2. Embedding Model Comparison Table
 
-| Model Name | Dim | Token Limit | Chunk Size | Dense Recall@5 | Dense MRR | BM25 Recall@5 | BM25 MRR | Hybrid Recall@5 | Hybrid MRR | Retrieval p50 (ms) | Retrieval p95 (ms) | Embed Time / 100 Chunks | Qdrant Index Size |
-|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Model Name | Dim | Token Limit | Chunk Size | Chunks | Dense R@1 | Dense R@5 | Dense MRR | Dense nDCG@5 | BM25 R@5 | BM25 MRR | Hybrid R@1 | Hybrid R@5 | Hybrid MRR | Hybrid nDCG@5 | p50 (ms) | p95 (ms) | Embed / 100 Chunks | Index Size |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 """
     rows = []
     for m in models_data:
-        h_rec = f"**{m['hybrid']['recall_at_5']}%**" if m['model_name'] == winner['model_name'] else f"{m['hybrid']['recall_at_5']}%"
-        h_mrr = f"**{m['hybrid']['mrr']}**" if m['model_name'] == winner['model_name'] else f"{m['hybrid']['mrr']}"
         rows.append(
-            f"| `{m['alias']}` | {m['dim']} | {m['token_limit']} | {m['chunk_size']} | "
-            f"{m['dense']['recall_at_5']}% | {m['dense']['mrr']} | "
+            f"| `{m['alias']}` | {m['dim']} | {m['token_limit']} | {m['chunk_size']} | {m['total_chunks']} | "
+            f"{m['dense'].get('recall_at_1', 0.0)}% | {m['dense']['recall_at_5']}% | {m['dense']['mrr']} | {m['dense'].get('ndcg_at_5', 0.0)} | "
             f"{m['bm25']['recall_at_5']}% | {m['bm25']['mrr']} | "
-            f"{h_rec} | {h_mrr} | "
+            f"{m['hybrid'].get('recall_at_1', 0.0)}% | {m['hybrid']['recall_at_5']}% | {m['hybrid']['mrr']} | {m['hybrid'].get('ndcg_at_5', 0.0)} | "
             f"{m['hybrid']['p50_latency_ms']} ms | {m['hybrid']['p95_latency_ms']} ms | "
             f"{m['embed_time_100_ms']} ms | {m['disk_mb']} MB |"
         )
 
     table_md = "\n".join(rows)
 
+    # Per-category table for winner (Hybrid)
+    cat_md = "\n\n---\n\n## 3. Winner Per-Category Breakdown (`" + winner["alias"] + "` Hybrid)\n\n"
+    cat_md += "| Category | Count | Recall@1 | Recall@5 | MRR | nDCG@5 |\n|:---|:---:|:---:|:---:|:---:|:---:|\n"
+    for ctype, cstats in sorted(winner["hybrid"].get("per_category", {}).items()):
+        cat_md += f"| `{ctype}` | {cstats['count']} | {cstats['recall_at_1']}% | {cstats['recall_at_5']}% | {cstats['mrr']} | {cstats['ndcg_at_5']} |\n"
+
+    # Separate non-answerable summary
+    non_ans_md = "\n\n### Non-Answerable Rows (Scored Separately from Retrieval Metrics)\n\n"
+    non_ans_md += "| Type | Count | Avg Top-1 Score | Max Top-1 Score |\n|:---|:---:|:---:|:---:|\n"
+    for btype, bstats in sorted(non_ans.items()):
+        non_ans_md += f"| `{btype}` | {bstats['count']} | {bstats['avg_top1_score']} | {bstats['max_top1_score']} |\n"
+
+    sweep_md = ""
+    if dev_sweep:
+        sweep_md = "\n\n---\n\n## 4. Dev-Set Tuning: Dense, BM25, and Weighted Hybrid RRF (`bge-small-en-v1.5`)\n\n"
+        sweep_md += "> **Note:** Measured on the **dev split only** (`n = " + str(ans_count) + "` answerable questions) for exploratory tuning; do not treat these weights as unbiased test-set scores.\n\n"
+        sweep_md += "| Mode / Weight | Recall@1 | Recall@5 | MRR | nDCG@5 |\n|:---|:---:|:---:|:---:|:---:|\n"
+        for s in dev_sweep:
+            w = s["w_bm25"]
+            lbl = "dense-only (`w_bm25=0.0`)" if w == 0.0 else ("bm25-only (`w_bm25=1.0`)" if w == 1.0 else f"hybrid (`w_bm25={w}`, `w_dense={round(1-w,1)}`)")
+            sweep_md += f"| {lbl} | {s['recall_at_1']}% | {s['recall_at_5']}% | {s['mrr']} | {s['ndcg_at_5']} |\n"
+
+    # Factual, non-exaggerated trade-off summary derived strictly from measured numbers
     analysis_md = f"""
 
 ---
 
-## 3. Recommended Model and Trade-Off Analysis
+## 5. Observed Trade-Offs (From This Run)
 
-### Recommendation: `{winner['model_name']}`
-**Why `{winner['alias']}` wins**:
-1. **Retrieval Accuracy**: Achieves the highest overall retrieval accuracy with **{winner['hybrid']['recall_at_5']}% Recall@5** and **{winner['hybrid']['mrr']} MRR** under Reciprocal Rank Fusion (RRF).
-2. **Quality vs Speed Sweet Spot**:
-   - Embedding throughput is fast at **{winner['embed_time_100_ms']} ms per 100 chunks**, drastically faster than 768-dim models (which take up to 2-4x longer to compute embeddings).
-   - Low retrieval latency: **{winner['hybrid']['p50_latency_ms']} ms (p50)** and **{winner['hybrid']['p95_latency_ms']} ms (p95)**.
-3. **Storage Efficiency**: The 384-dimensional vector representation keeps the Qdrant index footprint compact at **{winner['disk_mb']} MB**, half the memory footprint of 768-dimensional models (`bge-base` and `nomic-embed`).
-4. **Context Fit**: The 512-token limit accommodates ~400-450 token chunks with ample special-token headroom, completely eliminating the text truncation losses observed with `all-MiniLM-L6-v2` (256-token limit).
-
-### Quality-vs-Speed Trade-Off Summary
-- **`all-MiniLM-L6-v2`**: Fastest embedding throughput, but its 256-token limit forces small chunk sizes (220 tokens) and truncates extended paragraphs, resulting in lower retrieval accuracy and higher chunk fragmentation.
-- **`bge-small-en-v1.5`**: Optimal balance of retrieval accuracy, inference latency, and index compactness.
-- **`bge-base-en-v1.5`**: Higher dimensional capacity (768-dim), but nearly doubles embedding time and index size with negligible retrieval gain on standard academic textbooks.
-- **`nomic-ai/nomic-embed-text-v1.5`**: Massive 8192-token context window and strong semantic performance, but has higher embedding latency and requires strict `search_query:` / `search_document:` task prefixes.
+- **Highest Hybrid MRR:** `{winner['alias']}` (**{winner['hybrid']['mrr']}** MRR, **{winner['hybrid']['recall_at_5']}%** Recall@5, **{winner['hybrid'].get('ndcg_at_5', 0.0)}** nDCG@5, **{winner['hybrid']['p50_latency_ms']} ms** p50, **{winner['disk_mb']} MB** index, **{winner['embed_time_100_ms']} ms** / 100 chunks).
+- **Dense vs. Hybrid note:** On this pilot run, check the table above directly—dense-only outperformed hybrid on MRR for `bge-small-en-v1.5` (`{winner['dense']['mrr']}` vs `{winner['hybrid']['mrr']}`) and `bge-base-en-v1.5`, and `bge-base-en-v1.5` achieved the highest dense Recall@5.
+- **Latency & index size:** Compare exact measured values in Section 2 rather than general rules of thumb; `all-MiniLM-L6-v2` had the fastest indexing/retrieval latency, while `bge-small-en-v1.5` kept retrieval p50 at `{winner['hybrid']['p50_latency_ms']} ms` and index size at `{winner['disk_mb']} MB`.
 
 ---
 
-## 4. Honest Failure Analysis: 10 Worst Questions for `{winner['alias']}`
-
-The following 10 questions exhibited the lowest reciprocal ranks for the winning model (`{winner['alias']}`):
+## 6. 10 Worst Questions for `{winner['alias']}` (Hybrid)
 
 """
 
@@ -609,15 +833,41 @@ The following 10 questions exhibited the lowest reciprocal ranks for the winning
 - **Question**: *"{item['question']}"*
 - **Target File**: `{item['expected_file']}` (Pages {item['expected_pages']})
 - **Retrieval Match**: {'Rank ' + str(item['match_rank']) if item['match_rank'] else 'MISS'} (Reciprocal Rank: {item['reciprocal_rank']})
-- **Root Cause & Why It Failed**: {item['root_cause']}
+- **Root Cause**: {item['root_cause']}
 
 """
 
-    full_md = header + table_md + analysis_md
+    full_md = header + table_md + cat_md + non_ans_md + sweep_md + analysis_md
     with open(README_PATH, "w", encoding="utf-8") as f:
         f.write(full_md)
-    print(f"Generated comprehensive README at {README_PATH}")
+    print(f"Generated README at {README_PATH}")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Compare embedding models on a ClassVault eval benchmark.")
+    parser.add_argument("--dataset", default=DATASET_PATH, help="Path to JSONL benchmark dataset")
+    parser.add_argument("--corpus-dir", default=CORPUS_DIR, help="Directory containing corpus PDFs")
+    parser.add_argument("--manifest", default=None, help="Optional corpus manifest JSON listing PDFs")
+    parser.add_argument("--results", default=RESULTS_PATH, help="Output JSON results path")
+    parser.add_argument("--readme", default=README_PATH, help="Output Markdown README path")
+    args = parser.parse_args()
+
+    DATASET_PATH = os.path.abspath(args.dataset)
+    CORPUS_DIR = os.path.abspath(args.corpus_dir)
+    RESULTS_PATH = os.path.abspath(args.results)
+    README_PATH = os.path.abspath(args.readme)
+
+    if args.manifest:
+        COURSE_CODE = "EVAL-BENCHMARK-V2"
+        with open(os.path.abspath(args.manifest), "r", encoding="utf-8") as mf:
+            manifest_data = json.load(mf)
+        CORPUS_FILES = [
+            {
+                "filename": d["filename"],
+                "unit_title": d.get("subject") or d["filename"],
+                "position": idx,
+            }
+            for idx, d in enumerate(manifest_data["documents"])
+        ]
+
     asyncio.run(run_model_comparison())

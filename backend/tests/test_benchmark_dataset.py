@@ -150,3 +150,104 @@ async def test_vector_store_search_modes():
         assert len(results) > 0
         assert results[0].file_name == "virtual_memory_paging.pdf"
         assert results[0].page == 1
+
+
+def _load_score_required_groups():
+    import sys
+    backend_dir = os.path.dirname(os.path.dirname(__file__))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from eval.compare_models import score_required_groups
+    return score_required_groups
+
+
+def test_required_groups_alternative_pages_score_once():
+    """Any page inside a single group satisfies it; nDCG credits the group only once."""
+    import math
+    from types import SimpleNamespace
+    score_required_groups = _load_score_required_groups()
+
+    retrieved = [
+        SimpleNamespace(file_name="doc.pdf", page=25),
+        SimpleNamespace(file_name="doc.pdf", page=29),
+        SimpleNamespace(file_name="doc.pdf", page=99),
+    ]
+    res = score_required_groups(retrieved, "doc.pdf", [[25, 29]], k=5)
+    assert res["hit_any_top1"] is True
+    assert res["hit_any_topk"] is True
+    assert res["hit_all_topk"] is True
+    assert res["match_rank"] == 1
+    assert res["rr"] == 1.0
+    assert math.isclose(res["ndcg"], 1.0, rel_tol=1e-6)
+
+
+def test_required_groups_multi_group_needs_every_group():
+    """When groups = [[25, 29], [32]], finding only 25 satisfies 1 of 2 groups."""
+    import math
+    from types import SimpleNamespace
+    score_required_groups = _load_score_required_groups()
+
+    # Case 1: Only group 1 satisfied (p25 and p29 both from group 1!)
+    retrieved_partial = [
+        SimpleNamespace(file_name="doc.pdf", page=25),
+        SimpleNamespace(file_name="doc.pdf", page=29),
+        SimpleNamespace(file_name="doc.pdf", page=10),
+    ]
+    r1 = score_required_groups(retrieved_partial, "doc.pdf", [[25, 29], [32]], k=5)
+    assert r1["hit_any_topk"] is True
+    assert r1["hit_all_topk"] is False
+    assert r1["satisfied_groups"] == 1
+    assert r1["total_groups"] == 2
+    expected_idcg = 1.0 + (1.0 / math.log2(3))
+    assert math.isclose(r1["ndcg"], 1.0 / expected_idcg, rel_tol=1e-6)
+
+    # Case 2: Both groups satisfied (p29 satisfies [25,29] at rank 1, p32 satisfies [32] at rank 2)
+    retrieved_full = [
+        SimpleNamespace(file_name="doc.pdf", page=29),
+        SimpleNamespace(file_name="doc.pdf", page=32),
+    ]
+    r2 = score_required_groups(retrieved_full, "doc.pdf", [[25, 29], [32]], k=5)
+    assert r2["hit_any_top1"] is True
+    assert r2["hit_all_topk"] is True
+    assert r2["satisfied_groups"] == 2
+    assert math.isclose(r2["ndcg"], 1.0, rel_tol=1e-6)
+
+
+def test_required_groups_cross_document_dict_entries():
+    """Supports {'file': ..., 'page': ...} entries from a second document (e.g. nptel_004 / nptel_008)."""
+    import math
+    from types import SimpleNamespace
+    score_required_groups = _load_score_required_groups()
+
+    groups = [[13, 15, {"file": "os_lec2_syscalls_p2.pdf", "page": 3}]]
+    retrieved = [
+        SimpleNamespace(file_name="other.pdf", page=13),
+        SimpleNamespace(file_name="os_lec2_syscalls_p2.pdf", page=3),
+    ]
+    res = score_required_groups(retrieved, "os_lec1_syscalls_p1.pdf", groups, k=5)
+    assert res["hit_any_top1"] is False
+    assert res["hit_any_topk"] is True
+    assert res["hit_all_topk"] is True
+    assert res["match_rank"] == 2
+    assert res["rr"] == 0.5
+    assert math.isclose(res["ndcg"], 1.0 / math.log2(3), rel_tol=1e-6)
+
+
+def test_deterministic_hybrid_tiebreak():
+    """Exact RRF score ties are broken deterministically by (file_name, page, chunk_id)."""
+    import sys
+    from types import SimpleNamespace
+    backend_dir = os.path.dirname(os.path.dirname(__file__))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from eval.compare_models import deterministic_rerank_tiebreak
+
+    a = SimpleNamespace(file_name="b.pdf", page=1, chunk_id="c2", score=0.5)
+    b = SimpleNamespace(file_name="a.pdf", page=5, chunk_id="c9", score=0.5)
+    c = SimpleNamespace(file_name="a.pdf", page=2, chunk_id="c3", score=0.5)
+    d = SimpleNamespace(file_name="a.pdf", page=2, chunk_id="c1", score=0.5)
+
+    out1 = deterministic_rerank_tiebreak([a, b, c, d], k=5)
+    out2 = deterministic_rerank_tiebreak([d, a, b, c], k=5)
+    assert [x.chunk_id for x in out1] == ["c1", "c3", "c9", "c2"]
+    assert [x.chunk_id for x in out1] == [x.chunk_id for x in out2]

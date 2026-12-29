@@ -200,7 +200,20 @@ class EmbeddingService:
         if self._dense_model is None or self._model_name != self.model_name:
             from fastembed import TextEmbedding
 
-            self._dense_model = TextEmbedding(model_name=self.model_name)
+            providers = None
+            try:
+                import onnxruntime as ort
+
+                available = ort.get_available_providers()
+                if "CUDAExecutionProvider" in available:
+                    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            except Exception:
+                providers = None
+
+            if providers:
+                self._dense_model = TextEmbedding(model_name=self.model_name, providers=providers)
+            else:
+                self._dense_model = TextEmbedding(model_name=self.model_name)
             self._model_name = self.model_name
         return self._dense_model
 
